@@ -14,6 +14,7 @@ $script:LastState        = "init"
 $script:ActiveSerial     = $null
 $script:UsbSerial        = $null
 $script:ActiveModel      = "Smartfon Android"
+$script:UsbPhoneName     = $null
 $script:BatteryText      = ""
 $script:LastBatteryCheck = [DateTime]::MinValue
 $script:LastAutoRestart  = [DateTime]::MinValue
@@ -137,13 +138,100 @@ function Invoke-Adb([string]$arguments, [int]$timeoutMs = 4000, [bool]$includeEr
     }
 }
 
-# --- Wykrywanie Samsunga w Windows USB (VID_04E8) ---
-function Test-SamsungUsbConnected {
+# --- Wykrywanie telefonów Android na USB (Samsung, LG i inne — z pominięciem pendrive'ów i dysków) ---
+$script:AndroidPhoneVendors = @{
+    "04E8" = "Samsung"
+    "1004" = "LG"
+    "18D1" = "Google"
+    "2717" = "Xiaomi"
+    "22B8" = "Motorola"
+    "12D1" = "Huawei / Honor"
+    "2A70" = "OnePlus"
+    "22D9" = "OPPO / Realme"
+    "0FCE" = "Sony"
+    "2E04" = "Nokia"
+    "0B05" = "ASUS"
+    "0BB4" = "HTC"
+    "17EF" = "Lenovo"
+    "2D95" = "vivo"
+    "19D2" = "ZTE"
+    "1BBB" = "Alcatel / TCL"
+    "2A45" = "Meizu"
+    "2B4C" = "Nothing"
+    "2916" = "Fairphone"
+    "05C6" = "Android (Qualcomm)"
+    "0E8D" = "Android (MediaTek)"
+}
+
+function Test-IsAndroidPhoneEntity($dev) {
+    if ($null -eq $dev) { return $null }
+
+    $id     = if ($dev.PNPDeviceID)  { [string]$dev.PNPDeviceID }  else { "" }
+    $cls    = if ($dev.PNPClass)     { [string]$dev.PNPClass }     else { "" }
+    $svc    = if ($dev.Service)      { [string]$dev.Service }      else { "" }
+    $name   = if ($dev.Name)         { [string]$dev.Name }         else { "" }
+    $desc   = if ($dev.Description)  { [string]$dev.Description }  else { "" }
+    $compat = if ($dev.CompatibleID) { ($dev.CompatibleID -join ";") } else { "" }
+    $hw     = if ($dev.HardwareID)   { ($dev.HardwareID -join ";") }   else { "" }
+    $meta   = "$name $desc"
+
+    # 1. Bezwzględne wykluczenie pendrive'ów, dysków SSD/HDD, czytników kart, hubów, myszy, klawiatur, monitorów itd.
+    if ($id -match 'USBSTOR|UASP|SCSI|STORAGE\\|DISK&VEN_|CDROM&VEN_|VOLUME#') { return $null }
+    if ($cls -match '^(DiskDrive|Volume|CDROM|SCSIAdapter|FloppyDisk|TapeDrive|HIDClass|Keyboard|Mouse|Monitor|Printer|Camera|MEDIA|AudioEndpoint|Bluetooth|Net|Biometric|SmartCardReader)$') { return $null }
+    if ($svc -match '^(USBSTOR|UASPStor|disk|cdrom|USBHUB|USBHUB3|HidUsb|kbdhid|mouhid|usbaudio|usbaudio2|usbvideo|usbprint|BTHUSB|BTHPORT)$') { return $null }
+    if ($compat -match 'USB\\Class_(01|03|07|08|09|0E|E0)\b') { return $null }
+    if ($meta -match 'Mass Storage|Pami[eę][cć] masow|Flash Drive|Pendrive|Disk Drive|Dysk |Card Reader|Czytnik kart|USB Hub|Koncentrator|Keyboard|Klawiatura|Mouse|Mysz|Printer|Drukarka|Scanner|Skaner|Headset|Microphone|Mikrofon|Webcam|Kamera internet|Monitor|Bluetooth|DVD|Blu-ray|Optical|CD-ROM') { return $null }
+
+    $vid = $null
+    if ($id -match 'VID_([0-9A-F]{4})') { $vid = $matches[1].ToUpper() }
+    $pidHex = $null
+    if ($id -match 'PID_([0-9A-F]{4})') { $pidHex = $matches[1].ToUpper() }
+    $brand = if ($vid -and $script:AndroidPhoneVendors.ContainsKey($vid)) { $script:AndroidPhoneVendors[$vid] } else { $null }
+
+    # 2. Uniwersalne interfejsy Android ADB / Fastboot (dowolna marka)
+    if ($compat -match 'USB\\Class_FF&SubClass_42&Prot_0[13]' -or
+        $hw -match 'USB\\Class_FF&SubClass_42&Prot_0[13]' -or
+        $cls -match '^(AndroidUsbDeviceClass|ADBInterface|AndroidPhone|SAMSUNG_Android)$' -or
+        $meta -match 'Android ADB|ADB Interface|Android Bootloader|Fastboot|Android Composite') {
+        return $(if ($brand) { $brand } else { "Smartfon Android" })
+    }
+
+    # 3. Urządzenia przenośne MTP/WPD bezpośrednio na USB (nie USBSTOR)
+    if (($cls -eq 'WPD' -or $compat -match 'USB\\MS_COMP_MTP' -or $hw -match 'MS_COMP_MTP') -and $id -match 'USB(\\|#)VID_') {
+        if ($brand) { return $brand }
+        if ($meta -match 'Android|Phone|Telefon|Smartfon|Galaxy|Pixel|Xiaomi|Redmi|POCO|Xperia|OnePlus|Huawei|Honor|Moto|LG|LGE|Nokia|Nothing|Realme|OPPO|vivo') {
+            return "Smartfon Android"
+        }
+    }
+
+    # 4. Dedykowane sterowniki/modemy mobilne (Samsung, LG, Android)
+    if ($svc -match '^(ssudbus|dg_ssudbus|ssudmdm|ssudqcfilter|lgandnetbus|lgandnetmodem|lgandnetdiag|lgusbmodem|androidusb)$' -or
+        ($brand -and $meta -match 'SAMSUNG Mobile|Samsung Android|LGE Android|LGE Mobile|LG Mobile|Android USB|MTP USB')) {
+        return $(if ($brand) { $brand } else { "Smartfon Android" })
+    }
+
+    # 5. Znane identyfikatory PID smartfonów Samsung i LG (np. tryb samego ładowania / Download Mode)
+    if ($vid -eq '04E8' -and $pidHex -match '^(685D|685E|6860|6861|6862|6863|6864|6865|6866|6877|68C3)$') {
+        return "Samsung"
+    }
+    if ($vid -eq '1004' -and $pidHex -match '^(61F9|61FA|61FC|61FE|627F|628A|62CE|631C|631D|631E|631F|633A|633B|633C|633E|633F|6344|6348)$') {
+        return "LG"
+    }
+
+    return $null
+}
+
+function Get-ConnectedAndroidUsb {
     try {
-        $devs = Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPDeviceID LIKE '%VID_04E8%' AND Status = 'OK'" -ErrorAction SilentlyContinue
-        return ($null -ne $devs)
+        $filter = "Status = 'OK' AND (PNPDeviceID LIKE 'USB\\VID_%' OR PNPDeviceID LIKE 'SWD\\WPDBUSENUM\\%')"
+        $devs = Get-CimInstance -ClassName Win32_PnPEntity -Filter $filter -ErrorAction SilentlyContinue
+        foreach ($dev in $devs) {
+            $detected = Test-IsAndroidPhoneEntity $dev
+            if ($detected) { return $detected }
+        }
+        return $null
     } catch {
-        return $false
+        return $null
     }
 }
 
@@ -203,7 +291,8 @@ $menuTools.DropDownItems.Add("-") | Out-Null
 $menuReboot     = New-Object System.Windows.Forms.ToolStripMenuItem("Restart telefonu")
 $itemRebNormal  = $menuReboot.DropDownItems.Add("Zwykły restart")
 $itemRebRecov   = $menuReboot.DropDownItems.Add("Tryb Recovery")
-$itemRebDown    = $menuReboot.DropDownItems.Add("Tryb Download (Odin)")
+$itemRebBoot    = $menuReboot.DropDownItems.Add("Tryb Bootloader / Fastboot")
+$itemRebDown    = $menuReboot.DropDownItems.Add("Tryb Download (Odin - Samsung)")
 $menuTools.DropDownItems.Add($menuReboot) | Out-Null
 $menu.Items.Add($menuTools) | Out-Null
 $menu.Items.Add("-") | Out-Null
@@ -250,7 +339,9 @@ function Open-PhoneStorage([string]$targetType, [bool]$openCamera = $false) {
 
         foreach ($dev in $computer.Items()) {
             if (-not $dev.IsFolder) { continue }
-            if ($dev.Path -notlike '*\\?\*' -and $dev.Name -notmatch 'Galaxy|Note|Samsung|Android') { continue }
+            $devPath = [string]$dev.Path
+            if ($devPath -match '^[A-Za-z]:\\?$' -or $devPath -match 'usbstor|disk&ven_|cdrom') { continue }
+            if ($devPath -notlike '*\\?\*' -and $dev.Name -notmatch 'Galaxy|Note|Samsung|LG|LGE|LM-|Pixel|Xiaomi|Redmi|POCO|Moto|Motorola|Huawei|Honor|OnePlus|OPPO|Realme|Xperia|Sony|Nokia|ASUS|HTC|Lenovo|vivo|Nothing|Android') { continue }
 
             $foundDevice = $dev
             $folder = $dev.GetFolder
@@ -258,9 +349,9 @@ function Open-PhoneStorage([string]$targetType, [bool]$openCamera = $false) {
 
             foreach ($sub in $folder.Items()) {
                 $match = $false
-                if ($targetType -eq "Card" -and ($sub.Name -eq "Card" -or $sub.Name -match 'Karta|SD')) {
+                if ($targetType -eq "Card" -and ($sub.Name -eq "Card" -or $sub.Name -match 'Karta|SD|Zewn[eę]trz|External')) {
                     $match = $true
-                } elseif ($targetType -eq "Phone" -and ($sub.Name -eq "Phone" -or $sub.Name -match 'Telefon|Pamięć|Internal')) {
+                } elseif ($targetType -eq "Phone" -and ($sub.Name -eq "Phone" -or ($sub.Name -match 'Telefon|Pami[eę][cć]|Internal|Wewn[eę]trz|Shared|Storage' -and $sub.Name -notmatch 'Karta|SD|Card|Zewn[eę]trz|External'))) {
                     $match = $true
                 }
 
@@ -472,14 +563,21 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
     $script:ActiveSerial = if ($usbSerial) { $usbSerial } else { $wifiSerial }
     $script:ActiveModel = $model
 
-    # Jeśli ADB nic nie widzi, sprawdzamy co 6s czy Windows widzi Samsunga na USB
+    # Jeśli ADB nic nie widzi, sprawdzamy co 6s czy Windows widzi smartfon Android na USB (ignorując pendrive'y)
     if ($state -eq "none") {
         $script:UsbCheckCounter++
         if ($forceBalloon -or $script:LastState -eq "usb_no_adb" -or ($script:UsbCheckCounter % 2 -eq 1)) {
-            if (Test-SamsungUsbConnected) { $state = "usb_no_adb" }
+            $usbPhone = Get-ConnectedAndroidUsb
+            if ($usbPhone) {
+                $state = "usb_no_adb"
+                $script:UsbPhoneName = $usbPhone
+            } else {
+                $script:UsbPhoneName = $null
+            }
         }
     } else {
         $script:UsbCheckCounter = 0
+        $script:UsbPhoneName = $null
     }
 
     # Odświeżanie baterii przy połączeniu lub co 30s
@@ -527,9 +625,10 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
         }
         "usb_no_adb" {
             $notify.Icon = $iconRed
-            Set-TrayText "ADB Monitor: Wykryto USB, ale brak ADB!"
-            $itemStatus.Text = "Status: USB wykryte, brak ADB!"
-            Show-Balloon "Wykryto Samsunga na USB, ale ADB go nie widzi!" "Sprawdź Debugowanie USB, tryb przesyłania plików (MTP) lub kliknij Restartuj serwer ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            $phoneLabel = if ($script:UsbPhoneName) { $script:UsbPhoneName } else { "Smartfon Android" }
+            Set-TrayText "ADB Monitor: $phoneLabel (USB, brak ADB!)"
+            $itemStatus.Text = "Status: $phoneLabel - USB wykryte, brak ADB!"
+            Show-Balloon "Wykryto telefon ($phoneLabel) na USB, ale ADB go nie widzi!" "Sprawdź Debugowanie USB, tryb przesyłania plików (MTP) lub kliknij Restartuj serwer ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
         }
         default {
             $notify.Icon = $iconGray
@@ -566,6 +665,7 @@ $itemScrcpy.Add_Click({ Start-Scrcpy })
 
 $itemRebNormal.Add_Click({ Invoke-PhoneReboot "" "Zwykły restart" })
 $itemRebRecov.Add_Click({ Invoke-PhoneReboot "recovery" "Tryb Recovery" })
+$itemRebBoot.Add_Click({ Invoke-PhoneReboot "bootloader" "Tryb Bootloader / Fastboot" })
 $itemRebDown.Add_Click({ Invoke-PhoneReboot "download" "Tryb Download (Odin)" })
 
 $itemCheck.Add_Click({ Update-AdbStatus $true })
