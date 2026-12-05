@@ -1,0 +1,25 @@
+﻿============================================================
+  ADB MONITOR v2.0 (Galaxy Note 9 / Android) - INSTRUKCJA
+============================================================
+
+ZAWARTOŚĆ:
+- adb_monitor.ps1          : Główny program działający w tle (obok zegara).
+- Uruchom ADB Monitor.lnk  : Skrót uruchamiający program bez pliku .vbs.
+- INSTRUKCJA.txt           : Ten plik.
+
+KOLORY KROPKI OBOK ZEGARA:
+- SZARA    : Brak podłączonego telefonu.
+- ZIELONA  : Telefon podłączony przez ADB (USB lub Wi-Fi) i gotowy.
+- ŻÓŁTA    : Wymagana zgoda na ekranie (Nieautoryzowany) lub restart ADB.
+- CZERWONA : Windows widzi Samsunga na USB, ale ADB go nie widzi!
+
+MENU (PRAWY KLIK NA KROPCE):
+- Otwórz Phone / Card / Zdjęcia (DCIM\Camera) : Otwiera pamięć MTP w Eksploratorze.
+- ADB po Wi-Fi   : Przełącza telefon z kabla na bezprzewodowe ADB i pozwala go rozłączyć.
+- Narzędzia ADB  : Konsola CMD, Zrzut ekranu (Pulpit + Schowek), Instalacja APK,
+                   Uruchamianie scrcpy, Restart (Zwykły / Recovery / Download Mode).
+- Sprawdź teraz / Restartuj serwer ADB / Ustawienia ścieżek / Zakończ.
+
+AUTOSTART WINDOWS:
+- Skrót "ADB Monitor" został automatycznie dodany do folderu Autostart.
+- Aby nim zarządzać: Win + R -> wpisz shell:startup -> Enter.
