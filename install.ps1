@@ -1,7 +1,7 @@
 ﻿# ============================================================
-# ADB Monitor Installer v2.2 (PL / EN)
+# ADB Monitor Installer v2.3 (PL / EN)
 # ============================================================
-$script:AppVersion = "2.2"
+$script:AppVersion = "2.3"
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8

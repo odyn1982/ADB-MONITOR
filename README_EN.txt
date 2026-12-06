@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.2 (Android / Samsung / LG / Universal) - MANUAL
+  ADB MONITOR v2.3 (Android / Samsung / LG / Universal) - MANUAL
 ====================================================================
 
 1. WHAT IS ADB MONITOR?
@@ -55,6 +55,8 @@ B) External Windows tools required:
 
 C) Files created automatically at runtime:
    - adb_path.txt / scrcpy_path.txt : saved executable paths.
+   - adb_monitor_config.txt         : saved preferences (charge limit,
+                                      root cutoff, Shizuku/Porter auto-start).
    - Desktop\ADB_Logs\              : folder where logcat, dmesg, and
                                       bugreport.zip files are saved.
 
@@ -133,6 +135,26 @@ Uninstall:
     * Reboot Phone
       Normal Reboot / Recovery Mode / Bootloader (Fastboot) Mode /
       Download Mode (Odin - Samsung).
+
+  - Battery & Charging (NEW in v2.3)
+    * Live charging wattage (W), current (A), voltage (V), temperature (°C),
+      and estimated time remaining to full charge (from Android batterystats
+      or calculated from live current & capacity).
+    * Configurable Charge Limit (default 80%; Off / 75% / 80% / 85% / 90% / 95%)
+      with audible Windows notification when reached.
+    * Optional "Hardware charge cutoff at limit (requires root)" — attempts
+      to halt charging via kernel sysfs nodes (batt_slate_mode, input_suspend,
+      charging_enabled); gracefully falls back to alert if unrooted.
+    * "Resume charging now" — manually restores charging after cutoff.
+
+  - Shizuku / Porter / SD Maid SE (NEW in v2.3)
+    * Checks whether Shizuku, Porter (https://github.com/d4rken-org/porter),
+      and SD Maid SE are installed and running.
+    * One-click start / reconnect for Shizuku or Porter over ADB.
+    * "Prepare & launch SD Maid SE" — ensures Porter/Shizuku is active,
+      grants helpful ADB appops, and launches SD Maid SE on the phone.
+    * "Auto-start Shizuku / Porter on connect" — automatically revives
+      Shizuku or Porter whenever you plug in your phone after a reboot.
 
   - Check Now / Restart ADB Server / Path Settings / Exit.
 

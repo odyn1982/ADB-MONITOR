@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# ADB Monitor v2.2 (PL)
+# ADB Monitor v2.3 (PL)
 # ============================================================
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -9,29 +9,69 @@ $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, "Global\ADBMonitorTrayApp", [ref]$createdNew)
 if (-not $createdNew) { exit }
 
-$script:AppVersion       = "2.2"
-$script:AdbConfigFile    = Join-Path $PSScriptRoot "adb_path.txt"
-$script:ScrcpyConfigFile = Join-Path $PSScriptRoot "scrcpy_path.txt"
-$script:AdbPath          = $null
-$script:ScrcpyPath       = $null
-$script:LastState        = "init"
-$script:ActiveSerial     = $null
-$script:UsbSerial        = $null
-$script:ActiveModel      = "Smartfon Android"
-$script:UsbPhoneName     = $null
-$script:BatteryText      = ""
-$script:LastBatteryCheck = [DateTime]::MinValue
-$script:LastAutoRestart    = [DateTime]::MinValue
-$script:UsbCheckCounter    = 0
-$script:LogcatProcess      = $null
-$script:LogcatRawFile      = $null
-$script:LogcatErrFile      = $null
-$script:LogcatFinalFile    = $null
-$script:LogcatHeaderText   = $null
-$script:BugreportProcess   = $null
-$script:BugreportTargetZip = $null
-$script:BugreportOutFile   = $null
-$script:BugreportErrFile   = $null
+$script:AppVersion          = "2.3"
+$script:AdbConfigFile       = Join-Path $PSScriptRoot "adb_path.txt"
+$script:ScrcpyConfigFile    = Join-Path $PSScriptRoot "scrcpy_path.txt"
+$script:MonitorConfigFile   = Join-Path $PSScriptRoot "adb_monitor_config.txt"
+$script:AdbPath             = $null
+$script:ScrcpyPath          = $null
+$script:LastState           = "init"
+$script:ActiveSerial        = $null
+$script:UsbSerial           = $null
+$script:ActiveModel         = "Smartfon Android"
+$script:UsbPhoneName        = $null
+$script:BatteryText         = ""
+$script:BatteryDetailText   = "Bateria: brak danych"
+$script:BatteryIsCharging   = $false
+$script:LastBatteryCheck    = [DateTime]::MinValue
+$script:LastAutoRestart     = [DateTime]::MinValue
+$script:UsbCheckCounter     = 0
+$script:ChargeLimit         = 80
+$script:AutoChargeCutoff    = $false
+$script:ChargeLimitNotified = $false
+$script:ChargeCutoffActive  = $false
+$script:AutoReconnectBridge = $false
+$script:BridgeStatusText    = "Shizuku / Porter: nie sprawdzono"
+$script:LogcatProcess       = $null
+$script:LogcatRawFile       = $null
+$script:LogcatErrFile       = $null
+$script:LogcatFinalFile     = $null
+$script:LogcatHeaderText    = $null
+$script:BugreportProcess    = $null
+$script:BugreportTargetZip  = $null
+$script:BugreportOutFile    = $null
+$script:BugreportErrFile    = $null
+
+# --- Zapis i odczyt ustawień ---
+function Load-MonitorConfig {
+    if (-not (Test-Path $script:MonitorConfigFile)) { return }
+    try {
+        foreach ($line in (Get-Content $script:MonitorConfigFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+            if ($line -match '^\s*([^=]+)=(.*)$') {
+                $k = $matches[1].Trim()
+                $v = $matches[2].Trim()
+                switch ($k) {
+                    "ChargeLimit"         { $n = 0; if ([int]::TryParse($v, [ref]$n)) { $script:ChargeLimit = $n } }
+                    "AutoChargeCutoff"    { $script:AutoChargeCutoff = ($v -eq "1" -or $v -eq "True") }
+                    "AutoReconnectBridge" { $script:AutoReconnectBridge = ($v -eq "1" -or $v -eq "True") }
+                }
+            }
+        }
+    } catch {}
+}
+
+function Save-MonitorConfig {
+    try {
+        $lines = @(
+            "ChargeLimit=$($script:ChargeLimit)",
+            "AutoChargeCutoff=$(if ($script:AutoChargeCutoff) { 1 } else { 0 })",
+            "AutoReconnectBridge=$(if ($script:AutoReconnectBridge) { 1 } else { 0 })"
+        )
+        Set-Content -Path $script:MonitorConfigFile -Value $lines -Force -Encoding UTF8
+    } catch {}
+}
+
+Load-MonitorConfig
 
 # --- Kolorowe ikony do zasobnika ---
 function New-DotIcon([System.Drawing.Color]$color) {
@@ -248,22 +288,374 @@ function Get-ConnectedAndroidUsb {
     }
 }
 
-# --- Poziom baterii ---
-function Get-BatteryInfo([string]$serial) {
-    if (-not $serial) { return "" }
-    $out = Invoke-Adb "-s `"$serial`" shell dumpsys battery" 3000
-    if ($out -match 'level:\s*(\d+)') {
-        $lvl = $matches[1]
-        $chg = ""
-        if ($out -match 'status:\s*(\d+)') {
-            switch ($matches[1]) {
-                "2" { $chg = " (Ładowanie)" }
-                "5" { $chg = " (Pełna)" }
-            }
-        }
-        return "$lvl%$chg"
+# --- Zaawansowana telemetria baterii (W, A, V, czas do pełna, limit 80% i odcięcie) ---
+function Format-DurationMinutes([double]$minutes) {
+    $totalMin = [int][Math]::Round($minutes)
+    if ($totalMin -lt 1) { return "<1 min" }
+    if ($totalMin -lt 60) { return "$totalMin min" }
+    $h = [int][Math]::Floor($totalMin / 60)
+    $m = $totalMin % 60
+    if ($m -eq 0) { return "${h}h" }
+    return "${h}h ${m}m"
+}
+
+function Parse-BatteryStatsRemaining([string]$text) {
+    if ($text -match 'Charge time remaining:\s*\+?([^\r\n]+)') {
+        $rawTime = $matches[1].Trim()
+        if ($rawTime -match '^0\s*ms$' -or $rawTime -match '^-') { return "" }
+        $hours = 0; $mins = 0
+        if ($rawTime -match '(\d+)\s*d') { $hours += ([int]$matches[1] * 24) }
+        if ($rawTime -match '(\d+)\s*h') { $hours += [int]$matches[1] }
+        if ($rawTime -match '(\d+)\s*m(?!s)') { $mins += [int]$matches[1] }
+        $tot = ($hours * 60) + $mins
+        if ($tot -gt 0 -and $tot -lt 1440) { return (Format-DurationMinutes $tot) }
     }
     return ""
+}
+
+function Get-BatteryTelemetry([string]$serial) {
+    if (-not $serial) { return $null }
+    $shellCmd = 'dumpsys battery; echo ===SYSFS===; for f in current_now current_avg voltage_now charge_counter charge_full charge_full_design; do if [ -r /sys/class/power_supply/battery/$f ]; then echo SYS_$f=$(cat /sys/class/power_supply/battery/$f 2>/dev/null); fi; done; echo ===TIME===; dumpsys batterystats 2>/dev/null | grep -i Charge.time.remaining | head -n 1'
+    $out = Invoke-Adb "-s `"$serial`" shell `"$shellCmd`"" 4500
+    if (-not $out -or $out -eq "TIMEOUT" -or $out -eq "ERROR") { return $null }
+
+    $level = -1
+    if ($out -match '(?m)^\s*level:\s*(\d+)') { $level = [int]$matches[1] }
+    if ($level -lt 0) { return $null }
+
+    $statusCode = ""
+    if ($out -match '(?m)^\s*status:\s*(\d+)') { $statusCode = $matches[1] }
+    $isCharging = ($statusCode -eq "2")
+    $isFull     = ($statusCode -eq "5")
+
+    $tempC = $null
+    if ($out -match '(?m)^\s*temperature:\s*(-?\d+)') {
+        $tempC = [Math]::Round(([double]$matches[1] / 10.0), 1)
+    }
+
+    # Napięcie (V)
+    $volts = $null
+    if ($out -match '(?m)^SYS_voltage_now=(-?\d+)') {
+        $rawV = [double]$matches[1]
+        if ($rawV -gt 100000) { $volts = $rawV / 1000000.0 }
+        elseif ($rawV -gt 100) { $volts = $rawV / 1000.0 }
+    }
+    if ($null -eq $volts -and $out -match '(?m)^\s*voltage:\s*(\d+)') {
+        $rawV = [double]$matches[1]
+        if ($rawV -gt 100000) { $volts = $rawV / 1000000.0 }
+        elseif ($rawV -gt 100) { $volts = $rawV / 1000.0 }
+    }
+
+    # Natężenie prądu (A) — obsługa µA (Qualcomm/LG) oraz mA (Samsung Exynos)
+    $amps = $null
+    $rawCurr = $null
+    if ($out -match '(?m)^SYS_current_now=(-?\d+)') { $rawCurr = [double]$matches[1] }
+    elseif ($out -match '(?m)^SYS_current_avg=(-?\d+)') { $rawCurr = [double]$matches[1] }
+    elseif ($out -match '(?m)^\s*current now:\s*(-?\d+)') { $rawCurr = [double]$matches[1] }
+
+    if ($null -ne $rawCurr -and $rawCurr -ne 0) {
+        $absCurr = [Math]::Abs($rawCurr)
+        if ($absCurr -gt 10000) { $amps = $absCurr / 1000000.0 }
+        else { $amps = $absCurr / 1000.0 }
+    }
+
+    # Moc (W) = V * A
+    $watts = $null
+    if ($null -ne $volts -and $null -ne $amps -and $volts -gt 2.0 -and $volts -lt 12.0) {
+        $watts = $volts * $amps
+    }
+
+    # Szacowany czas do końca ładowania
+    $timeRem = ""
+    if ($isCharging -and $level -lt 100) {
+        $timeRem = Parse-BatteryStatsRemaining $out
+        if (-not $timeRem -and $null -ne $amps -and $amps -gt 0.05) {
+            $curAh = $null; $fullAh = $null
+            if ($out -match '(?m)^SYS_charge_counter=(\d+)') {
+                $v = [double]$matches[1]; $curAh = if ($v -gt 20000) { $v / 1000000.0 } else { $v / 1000.0 }
+            } elseif ($out -match '(?m)^\s*Charge counter:\s*(\d+)') {
+                $v = [double]$matches[1]; $curAh = if ($v -gt 20000) { $v / 1000000.0 } else { $v / 1000.0 }
+            }
+            if ($out -match '(?m)^SYS_charge_full=(\d+)') {
+                $v = [double]$matches[1]; $fullAh = if ($v -gt 20000) { $v / 1000000.0 } else { $v / 1000.0 }
+            } elseif ($out -match '(?m)^SYS_charge_full_design=(\d+)') {
+                $v = [double]$matches[1]; $fullAh = if ($v -gt 20000) { $v / 1000000.0 } else { $v / 1000.0 }
+            } elseif ($null -ne $curAh -and $level -gt 5) {
+                $fullAh = $curAh / ($level / 100.0)
+            }
+            if ($null -ne $curAh -and $null -ne $fullAh -and $fullAh -gt $curAh) {
+                $remAh = $fullAh - $curAh
+                $estMin = (($remAh / $amps) * 60.0) * 1.15
+                if ($estMin -gt 0 -and $estMin -lt 1440) {
+                    $timeRem = "~" + (Format-DurationMinutes $estMin)
+                }
+            }
+        }
+    }
+
+    # Krótki tekst (tooltip max 63 znaki) i pełny opis (menu)
+    $shortParts = @("$level%")
+    $detailParts = @("$level%")
+
+    if ($isCharging) {
+        if ($null -ne $watts -and $null -ne $amps) {
+            $wStr = "{0:F1}W" -f $watts
+            $aStr = "{0:F2}A" -f $amps
+            $shortParts += $wStr
+            $shortParts += $aStr
+            $detailParts += "Ładowanie: $wStr / $aStr"
+        } else {
+            $shortParts += "(Ład.)"
+            $detailParts += "Ładowanie"
+        }
+        if ($timeRem) {
+            $shortParts += "($timeRem)"
+            $detailParts += "Do pełna: $timeRem"
+        }
+    } elseif ($isFull) {
+        $shortParts += "(Pełna)"
+        $detailParts += "Pełna"
+    } else {
+        if ($null -ne $watts -and $null -ne $amps) {
+            $detailParts += ("Rozładowywanie: -{0:F1}W / -{1:F2}A" -f $watts, $amps)
+        }
+    }
+
+    if ($null -ne $volts) { $detailParts += ("{0:F2}V" -f $volts) }
+    if ($null -ne $tempC) { $detailParts += ("{0:F1}°C" -f $tempC) }
+    if ($script:ChargeCutoffActive) { $detailParts += "[Odcięcie aktywne]" }
+
+    return @{
+        Level      = $level
+        IsCharging = $isCharging
+        IsFull     = $isFull
+        Volts      = $volts
+        Amps       = $amps
+        Watts      = $watts
+        TempC      = $tempC
+        TimeRem    = $timeRem
+        ShortText  = ($shortParts -join " ")
+        DetailText = ($detailParts -join " | ")
+    }
+}
+
+function Set-PhoneChargingState([string]$serial, [bool]$enable) {
+    if (-not $serial) { return @{ Success = $false; Reason = "NO_DEVICE" } }
+    if ($enable) {
+        $sh = 'su -c ''DONE=0; for p in /sys/class/power_supply/battery/batt_slate_mode /sys/class/power_supply/battery/input_suspend; do if [ -w $p ]; then echo 0 > $p 2>/dev/null && DONE=1; fi; done; for p in /sys/class/power_supply/battery/charging_enabled /sys/class/power_supply/battery/battery_charging_enabled /sys/class/power_supply/usb/charging_enabled; do if [ -w $p ]; then echo 1 > $p 2>/dev/null && DONE=1; fi; done; if [ $DONE -eq 1 ]; then echo OK; else echo NO_NODE; fi'''
+    } else {
+        $sh = 'su -c ''for p in /sys/class/power_supply/battery/batt_slate_mode /sys/class/power_supply/battery/input_suspend; do if [ -w $p ]; then echo 1 > $p 2>/dev/null && echo OK:$p && exit 0; fi; done; for p in /sys/class/power_supply/battery/charging_enabled /sys/class/power_supply/battery/battery_charging_enabled /sys/class/power_supply/usb/charging_enabled; do if [ -w $p ]; then echo 0 > $p 2>/dev/null && echo OK:$p && exit 0; fi; done; echo NO_NODE'''
+    }
+    $res = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 5000 $true
+    if ($res -match 'OK(:(\S+))?') {
+        return @{ Success = $true; Node = $matches[2] }
+    }
+    if ($res -match 'not found|Permission denied|inaccessible|denied') {
+        return @{ Success = $false; Reason = "NO_ROOT" }
+    }
+    return @{ Success = $false; Reason = "UNSUPPORTED" }
+}
+
+function Test-BatteryChargeLimit($batInfo, [string]$serial) {
+    if ($null -eq $batInfo -or -not $serial) { return }
+    $limit = $script:ChargeLimit
+
+    # Reset flagi powiadomienia po spadku o min. 3% poniżej limitu lub odłączeniu ładowania
+    if (-not $batInfo.IsCharging -and -not $batInfo.IsFull) {
+        if (-not $script:ChargeCutoffActive) { $script:ChargeLimitNotified = $false }
+        if ($script:ChargeCutoffActive -and $limit -gt 0 -and $batInfo.Level -le ($limit - 5)) {
+            $res = Set-PhoneChargingState $serial $true
+            if ($res.Success) {
+                $script:ChargeCutoffActive = $false
+                $script:ChargeLimitNotified = $false
+                Show-Balloon "Bateria - Wznowiono ładowanie" "Poziom spadł do $($batInfo.Level)%. Wznowiono ładowanie (limit: $limit%)." ([System.Windows.Forms.ToolTipIcon]::Info)
+            }
+        }
+        return
+    }
+
+    if ($limit -le 0) { return }
+    if ($batInfo.Level -le ($limit - 3)) {
+        $script:ChargeLimitNotified = $false
+        return
+    }
+
+    if ($batInfo.Level -ge $limit -and -not $script:ChargeLimitNotified) {
+        $script:ChargeLimitNotified = $true
+        try { [System.Media.SystemSounds]::Exclamation.Play() } catch {}
+
+        if ($script:AutoChargeCutoff) {
+            $cut = Set-PhoneChargingState $serial $false
+            if ($cut.Success) {
+                $script:ChargeCutoffActive = $true
+                Show-Balloon "Limit ładowania $limit% osiągnięty!" "Bateria ma $($batInfo.Level)%. Odcięto ładowanie sprzętowo (root). Aby wznowić, użyj menu Bateria." ([System.Windows.Forms.ToolTipIcon]::Info)
+            } else {
+                $hint = if ($cut.Reason -eq "NO_ROOT") { "Odcięcie sprzętowe wymaga roota — odłącz kabel USB ręcznie." } else { "Ten kernel nie wspiera odcięcia sysfs — odłącz kabel USB ręcznie." }
+                Show-Balloon "Limit ładowania $limit% osiągnięty! ($($batInfo.Level)%)" $hint ([System.Windows.Forms.ToolTipIcon]::Warning)
+            }
+        } else {
+            Show-Balloon "Limit ładowania $limit% osiągnięty!" "Bateria osiągnęła $($batInfo.Level)%. Możesz już odłączyć kabel USB, aby chronić baterię." ([System.Windows.Forms.ToolTipIcon]::Info)
+        }
+    }
+}
+
+# --- Obsługa Shizuku, Porter (d4rken-org/porter) i SD Maid SE ---
+function Get-PrivilegeBridgeStatus([string]$serial) {
+    if (-not $serial) { return $null }
+    $sh = 'echo SHIZUKU_PKG=$(pm path moe.shizuku.privileged.api 2>/dev/null | head -n 1); echo PORTER_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.porter | head -n 1 | cut -d: -f2); echo SDMSE_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.sdmse | head -n 1 | cut -d: -f2); echo SHIZUKU_RUN=$((ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -E ''shizuku_server|app_process.*shizuku'' | grep -v grep | head -n 1); echo PORTER_RUN=$((ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -iE ''porter_server|app_process.*porter|eu\.darken\.porter.*(server|daemon)'' | grep -v grep | head -n 1)'
+    $out = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 5000
+    if (-not $out -or $out -eq "TIMEOUT" -or $out -eq "ERROR") { return $null }
+
+    $shizukuInstalled = ($out -match '(?m)^SHIZUKU_PKG=package:')
+    $porterPkg = if ($out -match '(?m)^PORTER_PKG=(\S+)') { $matches[1].Trim() } else { $null }
+    $sdmsePkg  = if ($out -match '(?m)^SDMSE_PKG=(\S+)')  { $matches[1].Trim() } else { $null }
+
+    $shizukuRunning = ($out -match '(?m)^SHIZUKU_RUN=\S+')
+    $porterRunning  = ($out -match '(?m)^PORTER_RUN=\S+')
+    # Porter zachowuje zgodność z protokołem Shizuku — jeśli działa serwer, a nie ma Shizuku, to działa Porter
+    if (-not $porterRunning -and $porterPkg -and -not $shizukuInstalled -and $shizukuRunning) {
+        $porterRunning = $true
+        $shizukuRunning = $false
+    }
+
+    return @{
+        ShizukuInstalled = $shizukuInstalled
+        ShizukuRunning   = $shizukuRunning
+        PorterPackage    = $porterPkg
+        PorterRunning    = $porterRunning
+        SdMaidPackage    = $sdmsePkg
+    }
+}
+
+function Update-BridgeMenuStatus($st) {
+    if ($null -eq $st) {
+        $script:BridgeStatusText = "Status: Brak połączenia ADB"
+    } else {
+        $sStr = if ($st.ShizukuRunning) { "Aktywny" } elseif ($st.ShizukuInstalled) { "Zatrzymany" } else { "Brak" }
+        $pStr = if ($st.PorterRunning)  { "Aktywny" } elseif ($st.PorterPackage)    { "Zatrzymany" } else { "Brak" }
+        $mStr = if ($st.SdMaidPackage)  { "OK" } else { "Brak" }
+        $script:BridgeStatusText = "Shizuku: $sStr | Porter: $pStr | SD Maid SE: $mStr"
+    }
+    if ($itemBridgeStatus) { $itemBridgeStatus.Text = $script:BridgeStatusText }
+}
+
+function Start-ShizukuServer([string]$serial, [bool]$silent = $false) {
+    if (-not $serial) {
+        if (-not $silent) { Show-Balloon "Shizuku" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+        return $false
+    }
+    $sh = 'if [ -f /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh ]; then sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh; elif [ -f /sdcard/Android/data/moe.shizuku.privileged.api/start.sh ]; then sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh; else APK=$(pm path moe.shizuku.privileged.api 2>/dev/null | head -n 1 | cut -d: -f2); if [ x$APK != x ]; then DIR=$(dirname $APK); BIN=$(find $DIR/lib -name libshizuku.so 2>/dev/null | head -n 1); if [ x$BIN != x ]; then $BIN; else echo NO_BIN; fi; else echo NOT_INSTALLED; fi; fi'
+    $res = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 8000 $true
+    if ($res -match 'NOT_INSTALLED') {
+        if (-not $silent) { Show-Balloon "Shizuku" "Aplikacja Shizuku nie jest zainstalowana na tym telefonie." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+        return $false
+    }
+    Start-Sleep -Milliseconds 1200
+    $st = Get-PrivilegeBridgeStatus $serial
+    Update-BridgeMenuStatus $st
+    if ($st -and $st.ShizukuRunning) {
+        if (-not $silent) { Show-Balloon "Shizuku uruchomiony!" "Usługa Shizuku działa poprawnie przez ADB." ([System.Windows.Forms.ToolTipIcon]::Info) }
+        return $true
+    }
+    if (-not $silent) {
+        Show-Balloon "Shizuku - Uwaga" "Wysłano polecenie startu, ale proces nie zgłosił się. Otwórz raz aplikację Shizuku na telefonie i spróbuj ponownie." ([System.Windows.Forms.ToolTipIcon]::Warning)
+    }
+    return $false
+}
+
+function Start-PorterServer([string]$serial, [bool]$silent = $false) {
+    if (-not $serial) {
+        if (-not $silent) { Show-Balloon "Porter" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+        return $false
+    }
+    $st0 = Get-PrivilegeBridgeStatus $serial
+    $pkg = if ($st0 -and $st0.PorterPackage) { $st0.PorterPackage } else { "eu.darken.porter" }
+    if (-not ($st0 -and $st0.PorterPackage)) {
+        if (-not $silent) { Show-Balloon "Porter (d4rken)" "Aplikacja Porter ($pkg) nie jest zainstalowana na tym telefonie." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+        return $false
+    }
+
+    $sh = "PKG=$pkg; if [ -f /storage/emulated/0/Android/data/`$PKG/start.sh ]; then sh /storage/emulated/0/Android/data/`$PKG/start.sh; elif [ -f /storage/emulated/0/Android/data/`$PKG/files/start.sh ]; then sh /storage/emulated/0/Android/data/`$PKG/files/start.sh; elif [ -f /sdcard/Android/data/`$PKG/start.sh ]; then sh /sdcard/Android/data/`$PKG/start.sh; else APK=`$(pm path `$PKG 2>/dev/null | head -n 1 | cut -d: -f2); if [ x`$APK != x ]; then DIR=`$(dirname `$APK); BIN=`$(find `$DIR/lib -name 'libporter*.so' -o -name 'libshizuku*.so' 2>/dev/null | head -n 1); if [ x`$BIN != x ]; then `$BIN; else echo NEED_APP_OPEN; fi; else echo NEED_APP_OPEN; fi; fi"
+    $res = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 8000 $true
+    if ($res -match 'NEED_APP_OPEN') {
+        Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
+        if (-not $silent) {
+            Show-Balloon "Porter uruchomiony na telefonie" "Otwarto aplikację Porter — kliknij Start lub połącz przez Debugowanie bezprzewodowe / ADB." ([System.Windows.Forms.ToolTipIcon]::Info)
+        }
+        return $false
+    }
+    Start-Sleep -Milliseconds 1200
+    $st = Get-PrivilegeBridgeStatus $serial
+    Update-BridgeMenuStatus $st
+    if ($st -and ($st.PorterRunning -or $st.ShizukuRunning)) {
+        if (-not $silent) { Show-Balloon "Porter uruchomiony!" "Usługa Porter ($pkg) działa poprawnie przez ADB." ([System.Windows.Forms.ToolTipIcon]::Info) }
+        return $true
+    }
+    Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
+    if (-not $silent) {
+        Show-Balloon "Porter - Sprawdź ekran telefonu" "Wysłano start i otwarto aplikację Porter na telefonie, aby dokończyć aktywację." ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+    return $false
+}
+
+function Invoke-CheckAndReconnectBridge([bool]$autoMode = $false) {
+    if (-not $script:ActiveSerial) {
+        if (-not $autoMode) { Show-Balloon "Shizuku / Porter" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+        return
+    }
+    $serial = $script:ActiveSerial
+    $st = Get-PrivilegeBridgeStatus $serial
+    Update-BridgeMenuStatus $st
+    if ($null -eq $st) { return }
+
+    $restarted = @()
+    if ($st.PorterPackage -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
+        if (Start-PorterServer $serial $true) { $restarted += "Porter" }
+    }
+    if ($st.ShizukuInstalled -and -not $st.ShizukuRunning -and -not ($restarted -contains "Porter")) {
+        if (Start-ShizukuServer $serial $true) { $restarted += "Shizuku" }
+    }
+
+    $stAfter = Get-PrivilegeBridgeStatus $serial
+    Update-BridgeMenuStatus $stAfter
+
+    if ($restarted.Count -gt 0) {
+        Show-Balloon "Połączono ponownie!" "Automatycznie uruchomiono: $($restarted -join ', '). ($($script:BridgeStatusText))" ([System.Windows.Forms.ToolTipIcon]::Info)
+    } elseif (-not $autoMode) {
+        Show-Balloon "Status Shizuku / Porter / SD Maid SE" $script:BridgeStatusText ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+}
+
+function Start-SdMaidSeWithBridge {
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "SD Maid SE" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $serial = $script:ActiveSerial
+    [System.Windows.Forms.Application]::DoEvents()
+    $st = Get-PrivilegeBridgeStatus $serial
+    Update-BridgeMenuStatus $st
+
+    if (-not ($st -and $st.SdMaidPackage)) {
+        Show-Balloon "SD Maid SE" "Aplikacja SD Maid SE (eu.darken.sdmse) nie jest zainstalowana na telefonie." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+
+    $pkg = $st.SdMaidPackage
+    $bridgeInfo = ""
+    if ($st.PorterPackage -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
+        if (Start-PorterServer $serial $true) { $bridgeInfo = "Uruchomiono Porter. " }
+    } elseif ($st.ShizukuInstalled -and -not $st.ShizukuRunning -and -not $st.PorterRunning) {
+        if (Start-ShizukuServer $serial $true) { $bridgeInfo = "Uruchomiono Shizuku. " }
+    }
+
+    # Nadanie przydatnych uprawnień ADB (statystyki użycia + dostęp do pamięci) — bezpieczne, pomija jeśli zbędne
+    Invoke-Adb "-s `"$serial`" shell `"appops set $pkg GET_USAGE_STATS allow; appops set $pkg MANAGE_EXTERNAL_STORAGE allow`"" 4000 | Out-Null
+    Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
+
+    $stFinal = Get-PrivilegeBridgeStatus $serial
+    Update-BridgeMenuStatus $stFinal
+    Show-Balloon "SD Maid SE gotowy!" "${bridgeInfo}Przyznano uprawnienia ADB i uruchomiono SD Maid SE na telefonie." ([System.Windows.Forms.ToolTipIcon]::Info)
 }
 
 # --- Konfiguracja ikony i menu w zasobniku ---
@@ -322,6 +714,49 @@ $itemRebBoot    = $menuReboot.DropDownItems.Add("Tryb Bootloader / Fastboot")
 $itemRebDown    = $menuReboot.DropDownItems.Add("Tryb Download (Odin - Samsung)")
 $menuTools.DropDownItems.Add($menuReboot) | Out-Null
 $menu.Items.Add($menuTools) | Out-Null
+
+# Sekcja Bateria i ładowanie (W, A, czas do końca, limit 80% i odcięcie)
+$menuBattery        = New-Object System.Windows.Forms.ToolStripMenuItem("Bateria i ładowanie")
+$itemBatSummary     = $menuBattery.DropDownItems.Add("Bateria: brak danych")
+$itemBatSummary.Enabled = $false
+$itemBatRefresh     = $menuBattery.DropDownItems.Add("Odśwież moc (W / A) i czas teraz")
+$menuBattery.DropDownItems.Add("-") | Out-Null
+
+$menuChargeLimit    = New-Object System.Windows.Forms.ToolStripMenuItem("Limit ładowania (powiadomienie / odcięcie)")
+$script:LimitMenuItems = @{}
+foreach ($limVal in @(0, 75, 80, 85, 90, 95)) {
+    $lbl = if ($limVal -eq 0) { "Wyłączony" } elseif ($limVal -eq 80) { "80% (zalecany)" } else { "$limVal%" }
+    $mi = New-Object System.Windows.Forms.ToolStripMenuItem($lbl)
+    $mi.Tag = $limVal
+    $mi.Checked = ($script:ChargeLimit -eq $limVal)
+    $menuChargeLimit.DropDownItems.Add($mi) | Out-Null
+    $script:LimitMenuItems[$limVal] = $mi
+}
+$menuBattery.DropDownItems.Add($menuChargeLimit) | Out-Null
+
+$itemBatCutoffToggle = New-Object System.Windows.Forms.ToolStripMenuItem("Odcinaj ładowanie sprzętowo przy limicie (root)")
+$itemBatCutoffToggle.CheckOnClick = $true
+$itemBatCutoffToggle.Checked = $script:AutoChargeCutoff
+$menuBattery.DropDownItems.Add($itemBatCutoffToggle) | Out-Null
+
+$itemBatResume      = $menuBattery.DropDownItems.Add("Wznów ładowanie teraz (cofnij odcięcie)")
+$menu.Items.Add($menuBattery) | Out-Null
+
+# Sekcja Shizuku / Porter / SD Maid SE
+$menuBridge         = New-Object System.Windows.Forms.ToolStripMenuItem("Shizuku / Porter / SD Maid SE")
+$itemBridgeStatus   = $menuBridge.DropDownItems.Add("Shizuku / Porter: nie sprawdzono")
+$itemBridgeStatus.Enabled = $false
+$menuBridge.DropDownItems.Add("-") | Out-Null
+$itemBridgeCheck    = $menuBridge.DropDownItems.Add("Sprawdź status i połącz ponownie (Shizuku / Porter)")
+$itemStartShizuku   = $menuBridge.DropDownItems.Add("Uruchom / Połącz ponownie Shizuku")
+$itemStartPorter    = $menuBridge.DropDownItems.Add("Uruchom / Połącz ponownie Porter (d4rken)")
+$itemRunSdMaid      = $menuBridge.DropDownItems.Add("Przygotuj i uruchom SD Maid SE")
+$menuBridge.DropDownItems.Add("-") | Out-Null
+$itemBridgeAuto     = New-Object System.Windows.Forms.ToolStripMenuItem("Auto-uruchamianie Shizuku/Porter po podłączeniu")
+$itemBridgeAuto.CheckOnClick = $true
+$itemBridgeAuto.Checked = $script:AutoReconnectBridge
+$menuBridge.DropDownItems.Add($itemBridgeAuto) | Out-Null
+$menu.Items.Add($menuBridge) | Out-Null
 $menu.Items.Add("-") | Out-Null
 
 # Sekcja podstawowa
@@ -981,19 +1416,35 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
         $script:UsbPhoneName = $null
     }
 
-    # Odświeżanie baterii przy połączeniu lub co 30s
+    # Odświeżanie telemetrii baterii (co 15s podczas ładowania lub co 30s bez ładowania)
     if ($state -eq "device") {
-        $needBat = ($script:LastState -ne "device") -or $forceBalloon -or (((Get-Date) - $script:LastBatteryCheck).TotalSeconds -ge 30)
+        $batInterval = if ($script:BatteryIsCharging) { 15 } else { 30 }
+        $needBat = ($script:LastState -ne "device") -or $forceBalloon -or (((Get-Date) - $script:LastBatteryCheck).TotalSeconds -ge $batInterval)
         if ($needBat) {
-            $script:BatteryText = Get-BatteryInfo $script:ActiveSerial
+            $batInfo = Get-BatteryTelemetry $script:ActiveSerial
             $script:LastBatteryCheck = Get-Date
             $connType = if ($usbSerial -and $wifiSerial) { "USB+WiFi" } elseif ($wifiSerial) { "Wi-Fi" } else { "USB" }
-            $batStr = if ($script:BatteryText) { " | Bat: $($script:BatteryText)" } else { "" }
-            Set-TrayText "ADB [$connType]: $model$batStr"
-            $itemStatus.Text = "Status: $model [$connType]$batStr"
+            if ($batInfo) {
+                $script:BatteryText       = $batInfo.ShortText
+                $script:BatteryDetailText = $batInfo.DetailText
+                $script:BatteryIsCharging = $batInfo.IsCharging
+                $itemBatSummary.Text      = "Bateria: $($batInfo.DetailText)"
+                Set-TrayText "ADB [$connType]: $model | $($batInfo.ShortText)"
+                $itemStatus.Text          = "Status: $model [$connType] | $($batInfo.DetailText)"
+                Test-BatteryChargeLimit $batInfo $script:ActiveSerial
+            } else {
+                Set-TrayText "ADB [$connType]: $model"
+                $itemStatus.Text = "Status: $model [$connType]"
+            }
         }
     } else {
-        $script:BatteryText = ""
+        $script:BatteryText         = ""
+        $script:BatteryDetailText   = "Bateria: brak danych"
+        $script:BatteryIsCharging   = $false
+        $script:ChargeLimitNotified = $false
+        $script:ChargeCutoffActive  = $false
+        $itemBatSummary.Text        = "Bateria: brak danych"
+        Update-BridgeMenuStatus $null
     }
 
     if ($state -eq $script:LastState -and -not $forceBalloon) { return }
@@ -1004,8 +1455,16 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
         "device" {
             $notify.Icon = $iconGreen
             $connType = if ($usbSerial -and $wifiSerial) { "USB + Wi-Fi" } elseif ($wifiSerial) { "Wi-Fi" } else { "USB" }
-            $batStr = if ($script:BatteryText) { " (Bateria: $($script:BatteryText))" } else { "" }
+            $batStr = if ($script:BatteryDetailText -and $script:BatteryDetailText -ne "Bateria: brak danych") { " ($($script:BatteryDetailText))" } else { "" }
             Show-Balloon "ADB Połączono ($connType)" "Wykryto: $model$batStr" ([System.Windows.Forms.ToolTipIcon]::Info)
+            if ($prevState -ne "device") {
+                if ($script:AutoReconnectBridge) {
+                    Invoke-CheckAndReconnectBridge $true
+                } else {
+                    $stBridge = Get-PrivilegeBridgeStatus $script:ActiveSerial
+                    Update-BridgeMenuStatus $stBridge
+                }
+            }
         }
         "unauthorized" {
             $notify.Icon = $iconYellow
@@ -1075,6 +1534,70 @@ $itemRebNormal.Add_Click({ Invoke-PhoneReboot "" "Zwykły restart" })
 $itemRebRecov.Add_Click({ Invoke-PhoneReboot "recovery" "Tryb Recovery" })
 $itemRebBoot.Add_Click({ Invoke-PhoneReboot "bootloader" "Tryb Bootloader / Fastboot" })
 $itemRebDown.Add_Click({ Invoke-PhoneReboot "download" "Tryb Download (Odin)" })
+
+# Zdarzenia baterii i limitu ładowania
+$itemBatRefresh.Add_Click({
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "Bateria" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $script:LastBatteryCheck = [DateTime]::MinValue
+    Update-AdbStatus $false
+    Show-Balloon "Bateria i ładowanie" $script:BatteryDetailText ([System.Windows.Forms.ToolTipIcon]::Info)
+})
+
+foreach ($limKey in @($script:LimitMenuItems.Keys)) {
+    $mi = $script:LimitMenuItems[$limKey]
+    $mi.Add_Click({
+        param($sender, $e)
+        $chosen = [int]$sender.Tag
+        $script:ChargeLimit = $chosen
+        $script:ChargeLimitNotified = $false
+        foreach ($k in $script:LimitMenuItems.Keys) {
+            $script:LimitMenuItems[$k].Checked = ($k -eq $chosen)
+        }
+        Save-MonitorConfig
+        $msg = if ($chosen -eq 0) { "Limit ładowania został wyłączony." } else { "Ustawiono limit ładowania na $chosen%." }
+        Show-Balloon "Limit ładowania" $msg ([System.Windows.Forms.ToolTipIcon]::Info)
+    })
+}
+
+$itemBatCutoffToggle.Add_Click({
+    $script:AutoChargeCutoff = $itemBatCutoffToggle.Checked
+    $script:ChargeLimitNotified = $false
+    Save-MonitorConfig
+    if ($script:AutoChargeCutoff) {
+        Show-Balloon "Odcięcie ładowania (root)" "Włączono próbę fizycznego odcięcia ładowania po osiągnięciu $($script:ChargeLimit)% (wymaga root; bez roota pojawi się powiadomienie)." ([System.Windows.Forms.ToolTipIcon]::Info)
+    } else {
+        Show-Balloon "Odcięcie ładowania" "Wyłączono odcięcie sprzętowe — przy limicie wyświetli się tylko powiadomienie." ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+})
+
+$itemBatResume.Add_Click({
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "Bateria" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $res = Set-PhoneChargingState $script:ActiveSerial $true
+    $script:ChargeCutoffActive = $false
+    if ($res.Success) {
+        Show-Balloon "Wznowiono ładowanie!" "Przywrócono normalne ładowanie baterii na telefonie." ([System.Windows.Forms.ToolTipIcon]::Info)
+    } else {
+        Show-Balloon "Bateria" "Nie wykryto aktywnego odcięcia sprzętowego lub brak roota." ([System.Windows.Forms.ToolTipIcon]::Warning)
+    }
+})
+
+# Zdarzenia Shizuku / Porter / SD Maid SE
+$itemBridgeCheck.Add_Click({ Invoke-CheckAndReconnectBridge $false })
+$itemStartShizuku.Add_Click({ Start-ShizukuServer $script:ActiveSerial $false | Out-Null })
+$itemStartPorter.Add_Click({ Start-PorterServer $script:ActiveSerial $false | Out-Null })
+$itemRunSdMaid.Add_Click({ Start-SdMaidSeWithBridge })
+$itemBridgeAuto.Add_Click({
+    $script:AutoReconnectBridge = $itemBridgeAuto.Checked
+    Save-MonitorConfig
+    $msg = if ($script:AutoReconnectBridge) { "Włączono automatyczne uruchamianie Shizuku/Porter po podłączeniu telefonu." } else { "Wyłączono automatyczne uruchamianie Shizuku/Porter." }
+    Show-Balloon "Shizuku / Porter" $msg ([System.Windows.Forms.ToolTipIcon]::Info)
+})
 
 $itemCheck.Add_Click({ Update-AdbStatus $true })
 $notify.Add_DoubleClick({ Update-AdbStatus $true })

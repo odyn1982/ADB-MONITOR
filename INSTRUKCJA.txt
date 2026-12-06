@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.2 (Samsung / LG / Android) - PEŁNA INSTRUKCJA (PL)
+  ADB MONITOR v2.3 (Samsung / LG / Android) - PEŁNA INSTRUKCJA (PL)
 ====================================================================
 
 1. CO TO JEST ADB MONITOR?
@@ -55,6 +55,8 @@ B) Zewnętrzne narzędzia wymagane do działania:
 
 C) Pliki tworzone automatycznie przez program (nie trzeba ich kopiować):
    - adb_path.txt / scrcpy_path.txt : zapamiętane ścieżki do programów.
+   - adb_monitor_config.txt         : zapisane ustawienia (limit ładowania,
+                                      odcięcie root, auto-start Shizuku/Porter).
    - Pulpit\ADB_Logi\               : folder z zapisanymi logami dla
                                       deweloperów ROM (logcat, dmesg, zip).
 
@@ -132,6 +134,26 @@ Odinstalowanie:
     * Restart telefonu
       Zwykły restart / Tryb Recovery / Tryb Bootloader (Fastboot) /
       Tryb Download (Odin - Samsung).
+
+  - Bateria i ładowanie (NOWOŚĆ w v2.3)
+    * Pokazuje na żywo moc ładowania w Watach (W), natężenie w Amperach (A),
+      napięcie (V), temperaturę (°C) oraz szacowany czas do pełnego naładowania
+      (z systemu Android lub wyliczony z prądu i pojemności baterii).
+    * Limit ładowania (domyślnie 80%, do wyboru: Wyłączony / 75% / 80% /
+      85% / 90% / 95%) — po osiągnięciu progu wyświetla powiadomienie z dźwiękiem.
+    * Opcja "Odcinaj ładowanie sprzętowo przy limicie (root)" — na telefonach
+      z rootem próbuje fizycznie odciąć ładowanie przez sysfs (batt_slate_mode,
+      input_suspend, charging_enabled); bez roota informuje o odłączeniu kabla.
+    * "Wznów ładowanie teraz" — ręczne przywrócenie ładowania po odcięciu.
+
+  - Shizuku / Porter / SD Maid SE (NOWOŚĆ w v2.3)
+    * Sprawdza, czy Shizuku, Porter (https://github.com/d4rken-org/porter)
+      oraz SD Maid SE są zainstalowane i czy usługa działa w tle.
+    * Jednym kliknięciem uruchamia / łączy ponownie Shizuku lub Porter przez ADB.
+    * "Przygotuj i uruchom SD Maid SE" — uruchamia Porter/Shizuku (jeśli
+      zatrzymane), przyznaje uprawnienia ADB i otwiera SD Maid SE na telefonie.
+    * "Auto-uruchamianie Shizuku/Porter po podłączeniu" — po każdym restarcie
+      telefonu i podpięciu USB automatycznie przywraca działanie usługi.
 
   - Sprawdź teraz / Restartuj serwer ADB / Ustawienia ścieżek / Zakończ.
 
