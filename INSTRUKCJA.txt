@@ -1,5 +1,5 @@
 ﻿============================================================
-  ADB MONITOR v2.1 (Samsung / LG / Android) - INSTRUKCJA
+  ADB MONITOR v2.2 (Samsung / LG / Android) - INSTRUKCJA
 ============================================================
 
 ZAWARTOŚĆ:
@@ -17,7 +17,9 @@ MENU (PRAWY KLIK NA KROPCE):
 - Otwórz Phone / Card / Zdjęcia (DCIM\Camera) : Otwiera pamięć MTP w Eksploratorze.
 - ADB po Wi-Fi   : Przełącza telefon z kabla na bezprzewodowe ADB i pozwala go rozłączyć.
 - Narzędzia ADB  : Konsola CMD, Zrzut ekranu (Pulpit + Schowek), Instalacja APK,
-                   Uruchamianie scrcpy, Restart (Zwykły / Recovery / Bootloader / Download Mode).
+                   Uruchamianie scrcpy, Dziennik błędów / Logi (logcat, logcat błędy/crashe,
+                   nagrywanie logcat na żywo, dmesg, pełny bugreport.zip zapisywane do
+                   Pulpit\ADB_Logi), Restart (Zwykły / Recovery / Bootloader / Download Mode).
 - Sprawdź teraz / Restartuj serwer ADB / Ustawienia ścieżek / Zakończ.
 
 AUTOSTART WINDOWS:

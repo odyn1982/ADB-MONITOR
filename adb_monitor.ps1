@@ -17,8 +17,17 @@ $script:ActiveModel      = "Smartfon Android"
 $script:UsbPhoneName     = $null
 $script:BatteryText      = ""
 $script:LastBatteryCheck = [DateTime]::MinValue
-$script:LastAutoRestart  = [DateTime]::MinValue
-$script:UsbCheckCounter  = 0
+$script:LastAutoRestart    = [DateTime]::MinValue
+$script:UsbCheckCounter    = 0
+$script:LogcatProcess      = $null
+$script:LogcatRawFile      = $null
+$script:LogcatErrFile      = $null
+$script:LogcatFinalFile    = $null
+$script:LogcatHeaderText   = $null
+$script:BugreportProcess   = $null
+$script:BugreportTargetZip = $null
+$script:BugreportOutFile   = $null
+$script:BugreportErrFile   = $null
 
 # --- Kolorowe ikony do zasobnika ---
 function New-DotIcon([System.Drawing.Color]$color) {
@@ -288,6 +297,18 @@ $itemApk        = $menuTools.DropDownItems.Add("Zainstaluj plik APK...")
 $itemScrcpy     = $menuTools.DropDownItems.Add("Pokaż ekran telefonu (scrcpy)")
 $menuTools.DropDownItems.Add("-") | Out-Null
 
+$menuLogs       = New-Object System.Windows.Forms.ToolStripMenuItem("Dziennik błędów / Logi (ROM)")
+$itemLogcatNow  = $menuLogs.DropDownItems.Add("Zapisz bieżący logcat (wszystkie zdarzenia)")
+$itemLogcatErr  = $menuLogs.DropDownItems.Add("Zapisz tylko błędy i crashe (logcat E/F + crash)")
+$itemLogcatLive = $menuLogs.DropDownItems.Add("Nagrywaj logcat na żywo (wyczyść i nagraj błąd)")
+$menuLogs.DropDownItems.Add("-") | Out-Null
+$itemDmesg      = $menuLogs.DropDownItems.Add("Zapisz log jądra (dmesg - wymaga root)")
+$itemBugreport  = $menuLogs.DropDownItems.Add("Generuj pełny raport błędów (bugreport.zip)")
+$menuLogs.DropDownItems.Add("-") | Out-Null
+$itemOpenLogs   = $menuLogs.DropDownItems.Add("Otwórz folder z logami (Pulpit\ADB_Logi)")
+$menuTools.DropDownItems.Add($menuLogs) | Out-Null
+$menuTools.DropDownItems.Add("-") | Out-Null
+
 $menuReboot     = New-Object System.Windows.Forms.ToolStripMenuItem("Restart telefonu")
 $itemRebNormal  = $menuReboot.DropDownItems.Add("Zwykły restart")
 $itemRebRecov   = $menuReboot.DropDownItems.Add("Tryb Recovery")
@@ -510,6 +531,379 @@ function Invoke-PhoneReboot([string]$mode, [string]$label) {
     }
 }
 
+# --- Dzienniki zdarzeń i raporty błędów (logcat / dmesg / bugreport dla deweloperów ROM) ---
+function Get-LogDirectory {
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    $dir = Join-Path $desktop "ADB_Logi"
+    if (-not (Test-Path $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    return $dir
+}
+
+function Get-SafeFileName([string]$name) {
+    if (-not $name) { return "Android" }
+    $clean = ($name -replace '[^a-zA-Z0-9._-]', '_').Trim('_')
+    if (-not $clean) { return "Android" }
+    return $clean
+}
+
+function Format-FileSize([long]$bytes) {
+    if ($bytes -ge 1MB) { return ("{0:N2} MB" -f ($bytes / 1MB)) }
+    if ($bytes -ge 1KB) { return ("{0:N1} KB" -f ($bytes / 1KB)) }
+    return "$bytes B"
+}
+
+function Invoke-AdbUtf8([string]$arguments, [int]$timeoutMs = 15000) {
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $script:AdbPath
+        $psi.Arguments = $arguments
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if ($p.WaitForExit($timeoutMs)) {
+            return @{
+                Success  = ($p.ExitCode -eq 0)
+                Output   = $outTask.Result
+                Error    = $errTask.Result
+                TimedOut = $false
+            }
+        } else {
+            try { $p.Kill() } catch {}
+            return @{ Success = $false; Output = ""; Error = "Przekroczono limit czasu ADB."; TimedOut = $true }
+        }
+    } catch {
+        return @{ Success = $false; Output = ""; Error = $_.Exception.Message; TimedOut = $false }
+    }
+}
+
+function Get-DeviceLogHeader([string]$serial, [string]$logTitle) {
+    $propCmd = 'echo MFR=$(getprop ro.product.manufacturer); echo MOD=$(getprop ro.product.model); echo DEV=$(getprop ro.product.device); echo REL=$(getprop ro.build.version.release); echo SDK=$(getprop ro.build.version.sdk); echo SEC=$(getprop ro.build.version.security_patch); echo BLD=$(getprop ro.build.display.id); echo FPR=$(getprop ro.build.fingerprint); echo KRN=$(uname -a)'
+    $res = Invoke-AdbUtf8 "-s `"$serial`" shell `"$propCmd`"" 5000
+    $raw = if ($res.Output) { $res.Output } else { "" }
+
+    $getVal = {
+        param([string]$key)
+        if ($raw -match "(?m)^$key=(.*)$") { return $matches[1].Trim() }
+        return "-"
+    }
+
+    $mfr = & $getVal "MFR"
+    $mod = & $getVal "MOD"
+    $dev = & $getVal "DEV"
+    $rel = & $getVal "REL"
+    $sdk = & $getVal "SDK"
+    $sec = & $getVal "SEC"
+    $bld = & $getVal "BLD"
+    $fpr = & $getVal "FPR"
+    $krn = & $getVal "KRN"
+    $now = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+
+    $lines = @(
+        "================================================================",
+        "  ADB Monitor - $logTitle",
+        "================================================================",
+        "Data zapisu     : $now",
+        "Urządzenie      : $mfr $mod ($dev)",
+        "Serial ADB      : $serial",
+        "Android / SDK   : $rel (API $sdk)",
+        "Poprawki bezp.  : $sec",
+        "Build / ROM     : $bld",
+        "Fingerprint     : $fpr",
+        "Kernel          : $krn",
+        "================================================================",
+        ""
+    )
+    return ($lines -join "`r`n")
+}
+
+function Show-SavedLogInExplorer([string]$filePath) {
+    try {
+        Start-Process "explorer.exe" -ArgumentList "/select,`"$filePath`""
+    } catch {}
+}
+
+function Save-LogcatSnapshot([bool]$errorsOnly = $false) {
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "Dziennik logcat" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $serial = $script:ActiveSerial
+    $label = if ($errorsOnly) { "Logcat (Błędy i Crashe)" } else { "Logcat (Pełny zrzut bufora)" }
+    Show-Balloon "Dziennik logcat" "Pobieranie dziennika z telefonu..." ([System.Windows.Forms.ToolTipIcon]::Info)
+    [System.Windows.Forms.Application]::DoEvents()
+
+    try {
+        $logDir = Get-LogDirectory
+        $safeModel = Get-SafeFileName $script:ActiveModel
+        $stamp = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
+        $prefix = if ($errorsOnly) { "Logcat_Bledy" } else { "Logcat" }
+        $outFile = Join-Path $logDir "${prefix}_${safeModel}_${stamp}.txt"
+
+        $header = Get-DeviceLogHeader $serial $label
+        if ($errorsOnly) {
+            $res = Invoke-AdbUtf8 "-s `"$serial`" logcat -b main -b system -b crash -d -v threadtime *:E" 20000
+            if (-not $res.Success -and -not $res.Output) {
+                $res = Invoke-AdbUtf8 "-s `"$serial`" logcat -d -v threadtime *:E" 20000
+            }
+        } else {
+            $res = Invoke-AdbUtf8 "-s `"$serial`" logcat -b all -d -v threadtime" 25000
+            if (-not $res.Success -and -not $res.Output) {
+                $res = Invoke-AdbUtf8 "-s `"$serial`" logcat -d -v threadtime" 25000
+            }
+        }
+
+        if ($res.TimedOut) {
+            Show-Balloon "Dziennik logcat - Błąd" "Przekroczono czas oczekiwania na logcat z telefonu." ([System.Windows.Forms.ToolTipIcon]::Error)
+            return
+        }
+
+        $body = if ($res.Output) { $res.Output } else { "(Brak wpisów w buforze logcat)" }
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($outFile, ($header + $body), $utf8NoBom)
+
+        $sizeStr = Format-FileSize ((Get-Item $outFile).Length)
+        $fileName = Split-Path $outFile -Leaf
+        Show-Balloon "Zapisano dziennik logcat!" "$fileName ($sizeStr) w Pulpit\ADB_Logi." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-SavedLogInExplorer $outFile
+    } catch {
+        Show-Balloon "Dziennik logcat - Błąd" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
+function Toggle-LiveLogcat {
+    if ($script:LogcatProcess) {
+        Stop-LiveLogcat $false
+        return
+    }
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "Nagrywanie logcat" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+
+    $serial = $script:ActiveSerial
+    [System.Windows.Forms.Application]::DoEvents()
+
+    try {
+        $logDir = Get-LogDirectory
+        $safeModel = Get-SafeFileName $script:ActiveModel
+        $stamp = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
+
+        $finalFile = Join-Path $logDir "Logcat_Live_${safeModel}_${stamp}.txt"
+        $rawFile   = Join-Path $env:TEMP "adb_monitor_logcat_${stamp}.raw"
+        $errFile   = Join-Path $env:TEMP "adb_monitor_logcat_${stamp}.err"
+
+        $header = Get-DeviceLogHeader $serial "Logcat na żywo (nagranie błędu)"
+        # Czyścimy stary bufor, żeby nagranie zawierało wyłącznie odtworzony problem
+        Invoke-Adb "-s `"$serial`" logcat -c" 4000 | Out-Null
+
+        $argStr = "-s `"$serial`" logcat -v threadtime"
+        $p = Start-Process -FilePath $script:AdbPath -ArgumentList $argStr -RedirectStandardOutput $rawFile -RedirectStandardError $errFile -WindowStyle Hidden -PassThru
+
+        $script:LogcatProcess    = $p
+        $script:LogcatRawFile    = $rawFile
+        $script:LogcatErrFile    = $errFile
+        $script:LogcatFinalFile  = $finalFile
+        $script:LogcatHeaderText = $header
+
+        $itemLogcatLive.Text = "Zatrzymaj nagrywanie logcat (NAGRYWANIE...)"
+        Show-Balloon "Nagrywanie logcat rozpoczęte!" "Bufor wyczyszczony. Odtwórz błąd na telefonie, a potem kliknij 'Zatrzymaj nagrywanie logcat'." ([System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        Show-Balloon "Nagrywanie logcat - Błąd" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
+function Stop-LiveLogcat([bool]$autoStopped = $false) {
+    $p = $script:LogcatProcess
+    $rawFile = $script:LogcatRawFile
+    $errFile = $script:LogcatErrFile
+    $finalFile = $script:LogcatFinalFile
+    $headerText = $script:LogcatHeaderText
+
+    $script:LogcatProcess    = $null
+    $script:LogcatRawFile    = $null
+    $script:LogcatErrFile    = $null
+    $script:LogcatFinalFile  = $null
+    $script:LogcatHeaderText = $null
+    $itemLogcatLive.Text     = "Nagrywaj logcat na żywo (wyczyść i nagraj błąd)"
+
+    if ($p) {
+        try {
+            if (-not $p.HasExited) {
+                $p.Kill()
+                $p.WaitForExit(3000) | Out-Null
+            }
+        } catch {}
+    }
+
+    try {
+        if ($finalFile) {
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            $fsOut = [System.IO.File]::Create($finalFile)
+            try {
+                if ($headerText) {
+                    $hdrBytes = $utf8NoBom.GetBytes($headerText)
+                    $fsOut.Write($hdrBytes, 0, $hdrBytes.Length)
+                }
+                if ($rawFile -and (Test-Path $rawFile)) {
+                    $fsIn = [System.IO.File]::OpenRead($rawFile)
+                    try { $fsIn.CopyTo($fsOut) } finally { $fsIn.Close() }
+                }
+            } finally {
+                $fsOut.Close()
+            }
+
+            $sizeStr = Format-FileSize ((Get-Item $finalFile).Length)
+            $fileName = Split-Path $finalFile -Leaf
+            if ($autoStopped) {
+                Show-Balloon "Nagrywanie logcat zatrzymane" "Zapisano dotychczasowy log ($fileName, $sizeStr) w Pulpit\ADB_Logi." ([System.Windows.Forms.ToolTipIcon]::Info)
+            } else {
+                Show-Balloon "Zapisano nagranie logcat!" "$fileName ($sizeStr) w Pulpit\ADB_Logi." ([System.Windows.Forms.ToolTipIcon]::Info)
+                Show-SavedLogInExplorer $finalFile
+            }
+        }
+    } catch {
+        Show-Balloon "Nagrywanie logcat - Błąd zapisu" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    } finally {
+        if ($rawFile -and (Test-Path $rawFile)) { Remove-Item $rawFile -Force -ErrorAction SilentlyContinue }
+        if ($errFile -and (Test-Path $errFile)) { Remove-Item $errFile -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Save-DmesgLog {
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "Log jądra (dmesg)" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $serial = $script:ActiveSerial
+    Show-Balloon "Log jądra (dmesg)" "Pobieranie logu jądra z telefonu..." ([System.Windows.Forms.ToolTipIcon]::Info)
+    [System.Windows.Forms.Application]::DoEvents()
+
+    try {
+        $res = Invoke-AdbUtf8 "-s `"$serial`" shell dmesg" 15000
+        $text = if ($res.Output) { $res.Output } else { "" }
+        $denied = (-not $text.Trim()) -or ($text -match 'Operation not permitted|Permission denied|klogctl') -or ($res.Error -match 'Operation not permitted|Permission denied')
+
+        if ($denied) {
+            $resSu = Invoke-AdbUtf8 "-s `"$serial`" shell `"su -c dmesg`"" 15000
+            $textSu = if ($resSu.Output) { $resSu.Output } else { "" }
+            if ($textSu.Trim() -and $textSu -notmatch 'Operation not permitted|Permission denied|not found|inaccessible') {
+                $text = $textSu
+                $denied = $false
+            }
+        }
+
+        if ($denied) {
+            Show-Balloon "Log jądra (dmesg) - Brak uprawnień" "Odczyt dmesg wymaga roota. Użyj opcji 'Generuj pełny raport błędów (bugreport.zip)' — zawiera log jądra bez roota." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            return
+        }
+
+        $logDir = Get-LogDirectory
+        $safeModel = Get-SafeFileName $script:ActiveModel
+        $stamp = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
+        $outFile = Join-Path $logDir "Dmesg_${safeModel}_${stamp}.txt"
+
+        $header = Get-DeviceLogHeader $serial "Log jądra systemu (dmesg)"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($outFile, ($header + $text), $utf8NoBom)
+
+        $sizeStr = Format-FileSize ((Get-Item $outFile).Length)
+        $fileName = Split-Path $outFile -Leaf
+        Show-Balloon "Zapisano log jądra (dmesg)!" "$fileName ($sizeStr) w Pulpit\ADB_Logi." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-SavedLogInExplorer $outFile
+    } catch {
+        Show-Balloon "Log jądra (dmesg) - Błąd" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
+function Start-Bugreport {
+    if ($script:BugreportProcess) {
+        Show-Balloon "Raport bugreport.zip" "Generowanie pełnego raportu błędów już trwa. Poczekaj na komunikat o zakończeniu." ([System.Windows.Forms.ToolTipIcon]::Info)
+        return
+    }
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "Raport bugreport.zip" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+
+    $serial = $script:ActiveSerial
+    try {
+        $logDir = Get-LogDirectory
+        $safeModel = Get-SafeFileName $script:ActiveModel
+        $stamp = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
+        $outZip = Join-Path $logDir "Bugreport_${safeModel}_${stamp}.zip"
+        $brOut  = Join-Path $env:TEMP "adb_monitor_bugreport_${stamp}.out"
+        $brErr  = Join-Path $env:TEMP "adb_monitor_bugreport_${stamp}.err"
+
+        $argStr = "-s `"$serial`" bugreport `"$outZip`""
+        $p = Start-Process -FilePath $script:AdbPath -ArgumentList $argStr -RedirectStandardOutput $brOut -RedirectStandardError $brErr -WindowStyle Hidden -PassThru
+
+        $script:BugreportProcess   = $p
+        $script:BugreportTargetZip = $outZip
+        $script:BugreportOutFile   = $brOut
+        $script:BugreportErrFile   = $brErr
+
+        $itemBugreport.Text    = "Generowanie bugreport.zip (w toku...)"
+        $itemBugreport.Enabled = $false
+        Show-Balloon "Generowanie bugreport.zip..." "Trwa zbieranie pełnego raportu błędów (logcat, dmesg, dumpsys). To może potrwać 1–3 minuty — dam znać po zakończeniu." ([System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        Show-Balloon "Raport bugreport.zip - Błąd" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
+function Check-BackgroundLogs {
+    if ($script:LogcatProcess -and $script:LogcatProcess.HasExited) {
+        Stop-LiveLogcat $true
+    }
+
+    if ($script:BugreportProcess -and $script:BugreportProcess.HasExited) {
+        $zipPath = $script:BugreportTargetZip
+        $brOut   = $script:BugreportOutFile
+        $brErr   = $script:BugreportErrFile
+
+        $script:BugreportProcess   = $null
+        $script:BugreportTargetZip = $null
+        $script:BugreportOutFile   = $null
+        $script:BugreportErrFile   = $null
+        $itemBugreport.Text        = "Generuj pełny raport błędów (bugreport.zip)"
+        $itemBugreport.Enabled     = $true
+
+        $errMsg = ""
+        if ($brErr -and (Test-Path $brErr)) {
+            $errMsg = (Get-Content $brErr -Raw -ErrorAction SilentlyContinue)
+            if ($errMsg) { $errMsg = $errMsg.Trim() }
+        }
+        if ($brOut -and (Test-Path $brOut)) { Remove-Item $brOut -Force -ErrorAction SilentlyContinue }
+        if ($brErr -and (Test-Path $brErr)) { Remove-Item $brErr -Force -ErrorAction SilentlyContinue }
+
+        if ($zipPath -and (Test-Path $zipPath) -and ((Get-Item $zipPath).Length -gt 1024)) {
+            $sizeStr = Format-FileSize ((Get-Item $zipPath).Length)
+            $fileName = Split-Path $zipPath -Leaf
+            Show-Balloon "Pełny raport bugreport.zip gotowy!" "$fileName ($sizeStr) zapisano w Pulpit\ADB_Logi." ([System.Windows.Forms.ToolTipIcon]::Info)
+            Show-SavedLogInExplorer $zipPath
+        } else {
+            if (-not $errMsg) { $errMsg = "Nie udało się utworzyć pliku bugreport.zip (sprawdź połączenie z telefonem)." }
+            Show-Balloon "Błąd generowania bugreport.zip" $errMsg ([System.Windows.Forms.ToolTipIcon]::Error)
+        }
+    }
+}
+
+function Open-LogsFolder {
+    try {
+        $dir = Get-LogDirectory
+        Start-Process "explorer.exe" -ArgumentList "`"$dir`""
+    } catch {
+        Show-Balloon "Folder z logami - Błąd" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
 function Restart-AdbServer([bool]$showInfo = $true) {
     $notify.Icon = $iconYellow
     Set-TrayText "ADB Monitor: Restartowanie serwera..."
@@ -524,6 +918,7 @@ function Restart-AdbServer([bool]$showInfo = $true) {
 
 # --- Główna pętla diagnostyczna (co 3 sekundy) ---
 function Update-AdbStatus([bool]$forceBalloon = $false) {
+    Check-BackgroundLogs
     $output = Invoke-Adb "devices -l" 4000
 
     if ($output -eq "TIMEOUT") {
@@ -663,6 +1058,13 @@ $itemScreenshot.Add_Click({ Take-Screenshot })
 $itemApk.Add_Click({ Install-Apk })
 $itemScrcpy.Add_Click({ Start-Scrcpy })
 
+$itemLogcatNow.Add_Click({ Save-LogcatSnapshot $false })
+$itemLogcatErr.Add_Click({ Save-LogcatSnapshot $true })
+$itemLogcatLive.Add_Click({ Toggle-LiveLogcat })
+$itemDmesg.Add_Click({ Save-DmesgLog })
+$itemBugreport.Add_Click({ Start-Bugreport })
+$itemOpenLogs.Add_Click({ Open-LogsFolder })
+
 $itemRebNormal.Add_Click({ Invoke-PhoneReboot "" "Zwykły restart" })
 $itemRebRecov.Add_Click({ Invoke-PhoneReboot "recovery" "Tryb Recovery" })
 $itemRebBoot.Add_Click({ Invoke-PhoneReboot "bootloader" "Tryb Bootloader / Fastboot" })
@@ -689,6 +1091,12 @@ $itemPathScrcpy.Add_Click({
 
 $itemExit.Add_Click({
     $timer.Stop()
+    if ($script:LogcatProcess) { Stop-LiveLogcat $true }
+    if ($script:BugreportProcess) {
+        try { if (-not $script:BugreportProcess.HasExited) { $script:BugreportProcess.Kill() } } catch {}
+        if ($script:BugreportOutFile -and (Test-Path $script:BugreportOutFile)) { Remove-Item $script:BugreportOutFile -Force -ErrorAction SilentlyContinue }
+        if ($script:BugreportErrFile -and (Test-Path $script:BugreportErrFile)) { Remove-Item $script:BugreportErrFile -Force -ErrorAction SilentlyContinue }
+    }
     $notify.Visible = $false
     $notify.Dispose()
     [System.Windows.Forms.Application]::Exit()
