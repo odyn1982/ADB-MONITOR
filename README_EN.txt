@@ -279,6 +279,8 @@ Uninstall:
 6A. WHAT'S NEW IN v2.7
 --------------------------------------------------------------------
   App installation
+    * The installer has new gnirehtet / aapt2 / bundletool fields - the
+      selected files (with gnirehtet.apk and required DLLs) go into tools\.
     * Install APK... now accepts several files at once (split APK ->
       adb install-multiple) and APKS / XAPK / APKM bundles (with OBB data)
       and AAB (needs bundletool + Java, see tools\).

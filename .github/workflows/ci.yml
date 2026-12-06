@@ -38,3 +38,16 @@ jobs:
           $cfg.Run.Exit = $true
           $cfg.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $cfg
+
+      - name: Render installer window (PNG preview)
+        if: always()
+        shell: powershell
+        run: .\build\Render-InstallerPreview.ps1
+
+      - name: Upload installer preview
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-preview
+          path: preview/*.png
+          if-no-files-found: warn

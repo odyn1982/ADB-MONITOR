@@ -22,7 +22,8 @@ samodzielnie również z pendrive'a w trybie Portable):
   tools\ffmpeg\   -> ffmpeg.exe (+ opcjonalnie ffprobe.exe oraz DLL,
                      jeśli używasz wersji shared).
 
-Narzędzia opcjonalne (v2.7) - wrzuć ręcznie, instalator ich nie pobiera:
+Narzędzia opcjonalne (v2.7) - instalator ich nie pobiera; wskaż je w
+instalatorze (skopiuje je tutaj) albo wrzuć ręcznie:
   tools\gnirehtet\  -> gnirehtet.exe + gnirehtet.apk (wersja Rust, win64)
                        z github.com/Genymobile/gnirehtet - internet z PC
                        do telefonu przez USB (reverse tethering).
@@ -68,7 +69,8 @@ setups completely self-contained):
   tools\ffmpeg\   -> ffmpeg.exe (+ optional ffprobe.exe and DLLs
                      if using a shared FFmpeg build).
 
-Optional tools (v2.7) - add them manually, the installer does not download them:
+Optional tools (v2.7) - the installer does not download them; pick them in
+the installer (it copies them here) or add them manually:
   tools\gnirehtet\  -> gnirehtet.exe + gnirehtet.apk (Rust build, win64)
                        from github.com/Genymobile/gnirehtet - PC internet
                        to the phone over USB (reverse tethering).

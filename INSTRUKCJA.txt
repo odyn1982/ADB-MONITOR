@@ -286,6 +286,8 @@ Odinstalowanie:
 6A. NOWOŚCI W v2.7
 --------------------------------------------------------------------
   Instalacja aplikacji
+    * Instalator ma nowe pola gnirehtet / aapt2 / bundletool - wskazane
+      pliki (z gnirehtet.apk i wymaganymi DLL) kopiuje do tools\.
     * Zainstaluj plik APK... przyjmuje teraz kilka plików naraz (split
       APK -> adb install-multiple) oraz paczki APKS / XAPK / APKM (razem
       z danymi OBB) i AAB (wymaga bundletool + Java, patrz tools\).

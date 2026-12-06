@@ -85,6 +85,14 @@ i zabezpieczeniami przed operacjami, które mogą uszkodzić telefon.
 - „Zapisz diagnostykę”: wersje narzędzi, ścieżki, urządzenia, ustawienia bez sekretów
   i dziennik błędów programu (`adb_monitor_debug.log`, rotacja przy 1 MB).
 - Błędy w zadaniach w tle i w aktualizacji trafiają do dziennika zamiast być ignorowane.
+- Instalator ma pola gnirehtet, aapt2 i bundletool z automatycznym wykrywaniem
+  (np. Android SDK build-tools, folder Pobrane). Wskazane pliki kopiuje do `tools\gnirehtet\`,
+  `tools\aapt2\` i `tools\bundletool\`:
+  - gnirehtet razem z `gnirehtet.apk`, bez duplikatu `adb.exe`;
+  - aapt2 z wymaganym DLL.
+
+  Ścieżki zapisuje dla programu. Ostrzega, gdy brakuje `gnirehtet.apk` albo Javy.
+  Na małych ekranach okno instalatora jest przewijane.
 - Deinstalator usuwa:
   - nowe pliki: ścieżki narzędzi, lista UAD, dziennik;
   - klucz powiadomień w rejestrze;
