@@ -3190,7 +3190,7 @@ function Convert-VideoWithFfmpeg {
     } finally {
         $dlg.Dispose()
     }
-    if (-not $srcFile -or -not (Test-Path $srcFile)) { return }
+    if (-not $srcFile -or -not (Test-Path -LiteralPath $srcFile)) { return }
 
     $leaf = Split-Path -Leaf $srcFile
     $form = New-Object System.Windows.Forms.Form
@@ -3287,6 +3287,7 @@ function Convert-VideoWithFfmpeg {
         $ffDir = Split-Path -Parent $script:FfmpegPath
 
         $p = Start-Process -FilePath $script:FfmpegPath -ArgumentList $ffArgs -WorkingDirectory $ffDir -RedirectStandardOutput $ffOut -RedirectStandardError $ffErr -WindowStyle Hidden -PassThru
+        if ($p) { try { $null = $p.Handle } catch {} }
 
         $script:FfmpegProcess = $p
         $script:FfmpegSrcFile = $srcFile
@@ -4500,7 +4501,7 @@ function Check-BackgroundLogs {
         $dstFile = $script:FfmpegDstFile
         $ffOut   = $script:FfmpegOutFile
         $ffErr   = $script:FfmpegErrFile
-        $exitCd  = try { $pFf.ExitCode } catch { -1 }
+        $exitCd  = try { $pFf.ExitCode } catch { $null }
 
         $script:FfmpegProcess     = $null
         $script:FfmpegSrcFile     = $null
@@ -4512,15 +4513,16 @@ function Check-BackgroundLogs {
         try { $pFf.Dispose() } catch {}
 
         $errTxt = ""
-        if ($ffErr -and (Test-Path $ffErr)) {
-            $errTxt = (Get-Content $ffErr -Raw -ErrorAction SilentlyContinue)
+        if ($ffErr -and (Test-Path -LiteralPath $ffErr)) {
+            $errTxt = (Get-Content -LiteralPath $ffErr -Raw -ErrorAction SilentlyContinue)
         }
-        if ($ffOut -and (Test-Path $ffOut)) { Remove-Item $ffOut -Force -ErrorAction SilentlyContinue }
-        if ($ffErr -and (Test-Path $ffErr)) { Remove-Item $ffErr -Force -ErrorAction SilentlyContinue }
+        if ($ffOut -and (Test-Path -LiteralPath $ffOut)) { Remove-Item -LiteralPath $ffOut -Force -ErrorAction SilentlyContinue }
+        if ($ffErr -and (Test-Path -LiteralPath $ffErr)) { Remove-Item -LiteralPath $ffErr -Force -ErrorAction SilentlyContinue }
 
-        if ($exitCd -eq 0 -and $dstFile -and (Test-Path $dstFile) -and ((Get-Item $dstFile).Length -gt 512)) {
-            $oldSz   = if ($srcFile -and (Test-Path $srcFile)) { Format-FileSize ((Get-Item $srcFile).Length) } else { "?" }
-            $newSz   = Format-FileSize ((Get-Item $dstFile).Length)
+        $dstOk = ($dstFile -and (Test-Path -LiteralPath $dstFile) -and ((Get-Item -LiteralPath $dstFile).Length -gt 512))
+        if (($null -eq $exitCd -or $exitCd -eq 0) -and $dstOk) {
+            $oldSz   = if ($srcFile -and (Test-Path -LiteralPath $srcFile)) { Format-FileSize ((Get-Item -LiteralPath $srcFile).Length) } else { "?" }
+            $newSz   = Format-FileSize ((Get-Item -LiteralPath $dstFile).Length)
             $dstLeaf = Split-Path -Leaf $dstFile
             Show-Balloon (T "ConvDoneTitle") (T "ConvDoneBody" @($dstLeaf, $oldSz, $newSz)) ([System.Windows.Forms.ToolTipIcon]::Info)
             Show-SavedLogInExplorer $dstFile
