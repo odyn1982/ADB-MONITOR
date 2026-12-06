@@ -1,15 +1,15 @@
 ﻿# ============================================================
-# ADB Monitor v2.3 (EN)
+# ADB Monitor v2.4 (EN)
 # ============================================================
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-# Prevent running multiple instances at once
+# Prevent running multiple instances simultaneously
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, "Global\ADBMonitorTrayApp", [ref]$createdNew)
 if (-not $createdNew) { exit }
 
-$script:AppVersion          = "2.3"
+$script:AppVersion          = "2.4"
 $script:AdbConfigFile       = Join-Path $PSScriptRoot "adb_path.txt"
 $script:ScrcpyConfigFile    = Join-Path $PSScriptRoot "scrcpy_path.txt"
 $script:MonitorConfigFile   = Join-Path $PSScriptRoot "adb_monitor_config.txt"
@@ -28,9 +28,13 @@ $script:LastAutoRestart     = [DateTime]::MinValue
 $script:UsbCheckCounter     = 0
 $script:ChargeLimit         = 80
 $script:AutoChargeCutoff    = $false
+$script:ChargeLimitPopup    = $true
+$script:ChargeCutoffHook    = ""
 $script:ChargeLimitNotified = $false
 $script:ChargeCutoffActive  = $false
 $script:AutoReconnectBridge = $false
+$script:ShizukuCommand      = ""
+$script:PorterCommand       = ""
 $script:BridgeStatusText    = "Shizuku / Porter: not checked"
 $script:LogcatProcess       = $null
 $script:LogcatRawFile       = $null
@@ -42,7 +46,7 @@ $script:BugreportTargetZip  = $null
 $script:BugreportOutFile    = $null
 $script:BugreportErrFile    = $null
 
-# --- Persistent settings ---
+# --- Load and save settings ---
 function Load-MonitorConfig {
     if (-not (Test-Path $script:MonitorConfigFile)) { return }
     try {
@@ -53,7 +57,11 @@ function Load-MonitorConfig {
                 switch ($k) {
                     "ChargeLimit"         { $n = 0; if ([int]::TryParse($v, [ref]$n)) { $script:ChargeLimit = $n } }
                     "AutoChargeCutoff"    { $script:AutoChargeCutoff = ($v -eq "1" -or $v -eq "True") }
+                    "ChargeLimitPopup"    { $script:ChargeLimitPopup = ($v -eq "1" -or $v -eq "True") }
+                    "ChargeCutoffHook"    { $script:ChargeCutoffHook = $v }
                     "AutoReconnectBridge" { $script:AutoReconnectBridge = ($v -eq "1" -or $v -eq "True") }
+                    "ShizukuCommand"      { $script:ShizukuCommand = $v }
+                    "PorterCommand"       { $script:PorterCommand = $v }
                 }
             }
         }
@@ -65,7 +73,11 @@ function Save-MonitorConfig {
         $lines = @(
             "ChargeLimit=$($script:ChargeLimit)",
             "AutoChargeCutoff=$(if ($script:AutoChargeCutoff) { 1 } else { 0 })",
-            "AutoReconnectBridge=$(if ($script:AutoReconnectBridge) { 1 } else { 0 })"
+            "ChargeLimitPopup=$(if ($script:ChargeLimitPopup) { 1 } else { 0 })",
+            "ChargeCutoffHook=$($script:ChargeCutoffHook)",
+            "AutoReconnectBridge=$(if ($script:AutoReconnectBridge) { 1 } else { 0 })",
+            "ShizukuCommand=$($script:ShizukuCommand)",
+            "PorterCommand=$($script:PorterCommand)"
         )
         Set-Content -Path $script:MonitorConfigFile -Value $lines -Force -Encoding UTF8
     } catch {}
@@ -73,7 +85,57 @@ function Save-MonitorConfig {
 
 Load-MonitorConfig
 
-# --- Colored system tray dot icons ---
+# --- Command input dialog (WinForms) ---
+function Show-CommandInputDialog([string]$title, [string]$promptText, [string]$defaultValue = "") {
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = $title
+    $form.Size = New-Object System.Drawing.Size(640, 215)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.TopMost = $true
+
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Location = New-Object System.Drawing.Point(14, 14)
+    $lbl.Size = New-Object System.Drawing.Size(596, 60)
+    $lbl.Text = $promptText
+    $form.Controls.Add($lbl)
+
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Location = New-Object System.Drawing.Point(14, 82)
+    $tb.Size = New-Object System.Drawing.Size(596, 24)
+    $tb.Text = $defaultValue
+    $form.Controls.Add($tb)
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.Text = "Save"
+    $btnOk.Location = New-Object System.Drawing.Point(434, 126)
+    $btnOk.Size = New-Object System.Drawing.Size(84, 30)
+    $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.Controls.Add($btnOk)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = "Cancel"
+    $btnCancel.Location = New-Object System.Drawing.Point(526, 126)
+    $btnCancel.Size = New-Object System.Drawing.Size(84, 30)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.Controls.Add($btnCancel)
+
+    $form.AcceptButton = $btnOk
+    $form.CancelButton = $btnCancel
+
+    $res = $form.ShowDialog()
+    $val = $tb.Text.Trim()
+    $form.Dispose()
+
+    if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
+        return $val
+    }
+    return $null
+}
+
+# --- Colored system tray icons ---
 function New-DotIcon([System.Drawing.Color]$color) {
     $bmp = New-Object System.Drawing.Bitmap(16, 16)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -191,7 +253,7 @@ function Invoke-Adb([string]$arguments, [int]$timeoutMs = 4000, [bool]$includeEr
     }
 }
 
-# --- Detect Android smartphones on USB (Samsung, LG, Google, Xiaomi, etc. - ignoring USB flash drives & disks) ---
+# --- Detect Android phones on USB (Samsung, LG, and others — excluding flash drives and disks) ---
 $script:AndroidPhoneVendors = @{
     "04E8" = "Samsung"
     "1004" = "LG"
@@ -228,12 +290,12 @@ function Test-IsAndroidPhoneEntity($dev) {
     $hw     = if ($dev.HardwareID)   { ($dev.HardwareID -join ";") }   else { "" }
     $meta   = "$name $desc"
 
-    # 1. Strictly exclude USB flash drives, external SSDs/HDDs, card readers, hubs, keyboards, mice, monitors, etc.
+    # 1. Strictly exclude flash drives, SSD/HDDs, card readers, hubs, mice, keyboards, monitors, etc.
     if ($id -match 'USBSTOR|UASP|SCSI|STORAGE\\|DISK&VEN_|CDROM&VEN_|VOLUME#') { return $null }
     if ($cls -match '^(DiskDrive|Volume|CDROM|SCSIAdapter|FloppyDisk|TapeDrive|HIDClass|Keyboard|Mouse|Monitor|Printer|Camera|MEDIA|AudioEndpoint|Bluetooth|Net|Biometric|SmartCardReader)$') { return $null }
     if ($svc -match '^(USBSTOR|UASPStor|disk|cdrom|USBHUB|USBHUB3|HidUsb|kbdhid|mouhid|usbaudio|usbaudio2|usbvideo|usbprint|BTHUSB|BTHPORT)$') { return $null }
     if ($compat -match 'USB\\Class_(01|03|07|08|09|0E|E0)\b') { return $null }
-    if ($meta -match 'Mass Storage|Flash Drive|Pendrive|Disk Drive|Card Reader|USB Hub|Keyboard|Mouse|Printer|Scanner|Headset|Microphone|Webcam|Monitor|Bluetooth|DVD|Blu-ray|Optical|CD-ROM|Pami[eę][cć] masow|Massenspeicher|Stockage de masse|Almacenamiento masivo') { return $null }
+    if ($meta -match 'Mass Storage|Pami[eę][cć] masow|Flash Drive|Pendrive|Disk Drive|Dysk |Card Reader|Czytnik kart|USB Hub|Koncentrator|Keyboard|Klawiatura|Mouse|Mysz|Printer|Drukarka|Scanner|Skaner|Headset|Microphone|Mikrofon|Webcam|Kamera internet|Monitor|Bluetooth|DVD|Blu-ray|Optical|CD-ROM') { return $null }
 
     $vid = $null
     if ($id -match 'VID_([0-9A-F]{4})') { $vid = $matches[1].ToUpper() }
@@ -241,7 +303,7 @@ function Test-IsAndroidPhoneEntity($dev) {
     if ($id -match 'PID_([0-9A-F]{4})') { $pidHex = $matches[1].ToUpper() }
     $brand = if ($vid -and $script:AndroidPhoneVendors.ContainsKey($vid)) { $script:AndroidPhoneVendors[$vid] } else { $null }
 
-    # 2. Universal Android ADB / Fastboot USB interfaces (any brand)
+    # 2. Universal Android ADB / Fastboot interfaces (any brand)
     if ($compat -match 'USB\\Class_FF&SubClass_42&Prot_0[13]' -or
         $hw -match 'USB\\Class_FF&SubClass_42&Prot_0[13]' -or
         $cls -match '^(AndroidUsbDeviceClass|ADBInterface|AndroidPhone|SAMSUNG_Android)$' -or
@@ -249,21 +311,21 @@ function Test-IsAndroidPhoneEntity($dev) {
         return $(if ($brand) { $brand } else { "Android Smartphone" })
     }
 
-    # 3. Direct USB Portable Devices (MTP/WPD, never USBSTOR)
+    # 3. Portable MTP/WPD devices directly on USB (non-USBSTOR)
     if (($cls -eq 'WPD' -or $compat -match 'USB\\MS_COMP_MTP' -or $hw -match 'MS_COMP_MTP') -and $id -match 'USB(\\|#)VID_') {
         if ($brand) { return $brand }
-        if ($meta -match 'Android|Phone|Smartphone|Galaxy|Pixel|Xiaomi|Redmi|POCO|Xperia|OnePlus|Huawei|Honor|Moto|LG|LGE|Nokia|Nothing|Realme|OPPO|vivo') {
+        if ($meta -match 'Android|Phone|Telefon|Smartfon|Galaxy|Pixel|Xiaomi|Redmi|POCO|Xperia|OnePlus|Huawei|Honor|Moto|LG|LGE|Nokia|Nothing|Realme|OPPO|vivo') {
             return "Android Smartphone"
         }
     }
 
-    # 4. Dedicated mobile USB drivers / modems (Samsung, LG, Android)
+    # 4. Dedicated mobile drivers/modems (Samsung, LG, Android)
     if ($svc -match '^(ssudbus|dg_ssudbus|ssudmdm|ssudqcfilter|lgandnetbus|lgandnetmodem|lgandnetdiag|lgusbmodem|androidusb)$' -or
         ($brand -and $meta -match 'SAMSUNG Mobile|Samsung Android|LGE Android|LGE Mobile|LG Mobile|Android USB|MTP USB')) {
         return $(if ($brand) { $brand } else { "Android Smartphone" })
     }
 
-    # 5. Known Samsung & LG mobile PIDs (covers Charging-only and Download Mode)
+    # 5. Known Samsung & LG smartphone PIDs (e.g., charge-only / Download Mode)
     if ($vid -eq '04E8' -and $pidHex -match '^(685D|685E|6860|6861|6862|6863|6864|6865|6866|6877|68C3)$') {
         return "Samsung"
     }
@@ -288,7 +350,7 @@ function Get-ConnectedAndroidUsb {
     }
 }
 
-# --- Advanced battery telemetry (W, A, V, time remaining, 80% charge limit & cutoff) ---
+# --- Advanced battery telemetry (W, A, V, time to full, limit & alert/cutoff) ---
 function Format-DurationMinutes([double]$minutes) {
     $totalMin = [int][Math]::Round($minutes)
     if ($totalMin -lt 1) { return "<1 min" }
@@ -346,7 +408,7 @@ function Get-BatteryTelemetry([string]$serial) {
         elseif ($rawV -gt 100) { $volts = $rawV / 1000.0 }
     }
 
-    # Current (A) - supports uA (Qualcomm/LG) and mA (Samsung Exynos)
+    # Current (A)
     $amps = $null
     $rawCurr = $null
     if ($out -match '(?m)^SYS_current_now=(-?\d+)') { $rawCurr = [double]$matches[1] }
@@ -365,7 +427,7 @@ function Get-BatteryTelemetry([string]$serial) {
         $watts = $volts * $amps
     }
 
-    # Estimated time remaining to full charge
+    # Estimated time to full charge
     $timeRem = ""
     if ($isCharging -and $level -lt 100) {
         $timeRem = Parse-BatteryStatsRemaining $out
@@ -393,7 +455,6 @@ function Get-BatteryTelemetry([string]$serial) {
         }
     }
 
-    # Short tooltip (max 63 chars) and detailed menu summary
     $shortParts = @("$level%")
     $detailParts = @("$level%")
 
@@ -410,7 +471,7 @@ function Get-BatteryTelemetry([string]$serial) {
         }
         if ($timeRem) {
             $shortParts += "($timeRem)"
-            $detailParts += "Full in: $timeRem"
+            $detailParts += "To full: $timeRem"
         }
     } elseif ($isFull) {
         $shortParts += "(Full)"
@@ -456,11 +517,21 @@ function Set-PhoneChargingState([string]$serial, [bool]$enable) {
     return @{ Success = $false; Reason = "UNSUPPORTED" }
 }
 
+function Invoke-ChargeLimitHook {
+    if (-not $script:ChargeCutoffHook) { return $false }
+    try {
+        Start-Process "cmd.exe" -ArgumentList "/c $($script:ChargeCutoffHook)" -WindowStyle Hidden
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Test-BatteryChargeLimit($batInfo, [string]$serial) {
     if ($null -eq $batInfo -or -not $serial) { return }
     $limit = $script:ChargeLimit
 
-    # Reset alert flag after dropping 3% below limit or unplugging
+    # Reset notification flag once battery drops at least 3% below limit or charger is unplugged
     if (-not $batInfo.IsCharging -and -not $batInfo.IsFull) {
         if (-not $script:ChargeCutoffActive) { $script:ChargeLimitNotified = $false }
         if ($script:ChargeCutoffActive -and $limit -gt 0 -and $batInfo.Level -le ($limit - 5)) {
@@ -468,7 +539,7 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
             if ($res.Success) {
                 $script:ChargeCutoffActive = $false
                 $script:ChargeLimitNotified = $false
-                Show-Balloon "Battery - Charging Resumed" "Battery dropped to $($batInfo.Level)%. Charging resumed (limit: $limit%)." ([System.Windows.Forms.ToolTipIcon]::Info)
+                Show-Balloon "Battery - Charging resumed" "Battery dropped to $($batInfo.Level)%. Charging resumed (limit: $limit%)." ([System.Windows.Forms.ToolTipIcon]::Info)
             }
         }
         return
@@ -484,25 +555,72 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
         $script:ChargeLimitNotified = $true
         try { [System.Media.SystemSounds]::Exclamation.Play() } catch {}
 
+        $cutSucceeded = $false
+        $extraNote = ""
+
         if ($script:AutoChargeCutoff) {
             $cut = Set-PhoneChargingState $serial $false
             if ($cut.Success) {
                 $script:ChargeCutoffActive = $true
-                Show-Balloon "Charge Limit $limit% Reached!" "Battery is at $($batInfo.Level)%. Hardware charging cutoff enabled (root). Use Battery menu to resume." ([System.Windows.Forms.ToolTipIcon]::Info)
+                $cutSucceeded = $true
+                Show-Balloon "Charge limit $limit% reached!" "Battery is at $($batInfo.Level)%. Hardware charging cutoff applied (root)." ([System.Windows.Forms.ToolTipIcon]::Info)
             } else {
-                $hint = if ($cut.Reason -eq "NO_ROOT") { "Hardware cutoff requires root — please unplug the USB cable manually." } else { "This kernel does not expose a writable cutoff node — please unplug USB manually." }
-                Show-Balloon "Charge Limit $limit% Reached! ($($batInfo.Level)%)" $hint ([System.Windows.Forms.ToolTipIcon]::Warning)
+                $extraNote = if ($cut.Reason -eq "NO_ROOT") {
+                    "`r`n`r`nNote: On-device hardware charging cutoff requires root — unrooted Android blocks modifying charging state."
+                } else {
+                    "`r`n`r`nNote: This kernel does not support sysfs charging cutoff."
+                }
             }
-        } else {
-            Show-Balloon "Charge Limit $limit% Reached!" "Battery reached $($batInfo.Level)%. You can unplug the USB cable to protect battery health." ([System.Windows.Forms.ToolTipIcon]::Info)
+        }
+
+        if (-not $cutSucceeded -and $script:ChargeCutoffHook) {
+            if (Invoke-ChargeLimitHook) {
+                $extraNote += "`r`n`r`nExecuted custom PC cutoff command."
+            }
+        }
+
+        if (-not $cutSucceeded) {
+            Show-Balloon "Charge limit $limit% reached! ($($batInfo.Level)%)" "Unplug the USB cable to protect your battery." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            if ($script:ChargeLimitPopup) {
+                if ($timer) { $timer.Stop() }
+                try {
+                    [System.Windows.Forms.MessageBox]::Show(
+                        "Battery on $($script:ActiveModel) reached $($batInfo.Level)% (configured limit: $limit%).`r`nYou can unplug the USB cable now to protect battery health.$extraNote",
+                        "ADB Monitor - Charge Limit $limit%",
+                        [System.Windows.Forms.MessageBoxButtons]::OK,
+                        [System.Windows.Forms.MessageBoxIcon]::Information,
+                        [System.Windows.Forms.MessageBoxDefaultButton]::Button1,
+                        [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly
+                    ) | Out-Null
+                } finally {
+                    if ($timer) { $timer.Start() }
+                }
+            }
         }
     }
 }
 
-# --- Shizuku, Porter (d4rken-org/porter) & SD Maid SE integration ---
+# --- Shizuku, Porter (d4rken-org/porter) and SD Maid SE support ---
+function Normalize-AdbCommandArgs([string]$rawCmd) {
+    if (-not $rawCmd) { return "" }
+    $cmd = $rawCmd.Trim()
+    $cmd = $cmd -replace '^&\s*', ''
+    $cmd = $cmd -replace '^"[^"]*adb(?:\.exe)?"\s+', ''
+    $cmd = $cmd -replace "^'[^']*adb(?:\.exe)?'\s+", ''
+    $cmd = $cmd -replace '^(?:\.[\\/])?(?:[^\s]*[\\/])?adb(?:\.exe)?\s+', ''
+    $cmd = $cmd -replace '^-s\s+\S+\s+', ''
+    $cmd = $cmd.Trim()
+    if (-not $cmd) { return "" }
+    if ($cmd -notmatch '^(?i)shell\s+') {
+        $cmd = "shell $cmd"
+    }
+    return $cmd
+}
+
 function Get-PrivilegeBridgeStatus([string]$serial) {
     if (-not $serial) { return $null }
-    $sh = 'echo SHIZUKU_PKG=$(pm path moe.shizuku.privileged.api 2>/dev/null | head -n 1); echo PORTER_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.porter | head -n 1 | cut -d: -f2); echo SDMSE_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.sdmse | head -n 1 | cut -d: -f2); echo SHIZUKU_RUN=$((ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -E ''shizuku_server|app_process.*shizuku'' | grep -v grep | head -n 1); echo PORTER_RUN=$((ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -iE ''porter_server|app_process.*porter|eu\.darken\.porter.*(server|daemon)'' | grep -v grep | head -n 1)'
+    # Note: the space after $( in "$( (ps ..." is critical for Android mksh (without it $(( is parsed as arithmetic!)
+    $sh = 'echo SHIZUKU_PKG=$(pm path moe.shizuku.privileged.api 2>/dev/null | head -n 1); echo PORTER_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.porter | head -n 1 | cut -d: -f2); echo SDMSE_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.sdmse | head -n 1 | cut -d: -f2); echo SHIZUKU_RUN=$( (ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -E ''shizuku_server|rikka\.shizuku\.server|app_process.*shizuku'' | grep -v grep | head -n 1); echo PORTER_RUN=$( (ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -iE ''porter_server|eu\.darken\.porter.*(server|daemon|starter)|app_process.*porter'' | grep -v grep | head -n 1)'
     $out = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 5000
     if (-not $out -or $out -eq "TIMEOUT" -or $out -eq "ERROR") { return $null }
 
@@ -512,7 +630,8 @@ function Get-PrivilegeBridgeStatus([string]$serial) {
 
     $shizukuRunning = ($out -match '(?m)^SHIZUKU_RUN=\S+')
     $porterRunning  = ($out -match '(?m)^PORTER_RUN=\S+')
-    # Porter maintains Shizuku wire protocol compatibility — if server runs without Shizuku installed, attribute to Porter
+
+    # Porter uses Shizuku protocol compatibility (often also as shizuku_server)
     if (-not $porterRunning -and $porterPkg -and -not $shizukuInstalled -and $shizukuRunning) {
         $porterRunning = $true
         $shizukuRunning = $false
@@ -533,69 +652,185 @@ function Update-BridgeMenuStatus($st) {
     } else {
         $sStr = if ($st.ShizukuRunning) { "Running" } elseif ($st.ShizukuInstalled) { "Stopped" } else { "Not installed" }
         $pStr = if ($st.PorterRunning)  { "Running" } elseif ($st.PorterPackage)    { "Stopped" } else { "Not installed" }
-        $mStr = if ($st.SdMaidPackage)  { "Installed" } else { "Not installed" }
+        $mStr = if ($st.SdMaidPackage)  { "OK" } else { "Not installed" }
         $script:BridgeStatusText = "Shizuku: $sStr | Porter: $pStr | SD Maid SE: $mStr"
     }
     if ($itemBridgeStatus) { $itemBridgeStatus.Text = $script:BridgeStatusText }
 }
 
-function Start-ShizukuServer([string]$serial, [bool]$silent = $false) {
+function Find-BridgeStartCommand([string]$serial, [string]$pkgName, [string[]]$preferredBins) {
+    if (-not $serial -or -not $pkgName) { return $null }
+    $pathOut = Invoke-Adb "-s `"$serial`" shell pm path $pkgName" 5000
+    if (-not $pathOut -or $pathOut -eq "TIMEOUT" -or $pathOut -eq "ERROR") { return $null }
+
+    $apkPath = $null
+    foreach ($ln in ($pathOut -split "`r?`n")) {
+        $t = $ln.Trim()
+        if ($t -match '^package:(.+/base\.apk)$') { $apkPath = $matches[1].Trim(); break }
+    }
+    if (-not $apkPath) {
+        foreach ($ln in ($pathOut -split "`r?`n")) {
+            $t = $ln.Trim()
+            if ($t -match '^package:(.+\.apk)$') { $apkPath = $matches[1].Trim(); break }
+        }
+    }
+    if (-not $apkPath) { return $null }
+
+    $idx = $apkPath.LastIndexOf('/')
+    if ($idx -le 0) { return $null }
+    $appDir = $apkPath.Substring(0, $idx)
+
+    # Direct check of known paths (reliable on unrooted Android 10 without find)
+    $abiList = @("arm64", "arm", "x86_64", "x86")
+    $checks = New-Object System.Collections.Generic.List[string]
+    foreach ($abi in $abiList) {
+        foreach ($bin in $preferredBins) {
+            $checks.Add("if [ -x $appDir/lib/$abi/$bin ]; then echo FOUND:$appDir/lib/$abi/$bin; exit 0; fi")
+        }
+    }
+    $checks.Add('for d in ' + "$appDir/lib/arm64 $appDir/lib/arm $appDir/lib/x86_64 $appDir/lib/x86" + '; do for f in $d/lib*porter*.so $d/lib*shizuku*.so $d/lib*starter*.so; do if [ -x $f ]; then echo FOUND:$f; exit 0; fi; done; done')
+    $checks.Add("for s in /storage/emulated/0/Android/data/$pkgName/start.sh /storage/emulated/0/Android/data/$pkgName/files/start.sh /sdcard/Android/data/$pkgName/start.sh; do if [ -f `$s ]; then echo FOUND_SH:`$s; exit 0; fi; done")
+
+    $probeCmd = ($checks -join "; ")
+    $res = Invoke-Adb "-s `"$serial`" shell `"$probeCmd`"" 5000
+    if ($res -match '(?m)^FOUND:(\S+)') {
+        return "adb shell $($matches[1].Trim())"
+    }
+    if ($res -match '(?m)^FOUND_SH:(\S+)') {
+        return "adb shell sh $($matches[1].Trim())"
+    }
+    return $null
+}
+
+function Edit-BridgeCommand([string]$kind) {
+    $isPorter = ($kind -eq "Porter")
+    $current = if ($isPorter) { $script:PorterCommand } else { $script:ShizukuCommand }
+
+    # Pre-fill auto-detected command if empty and phone is connected
+    if (-not $current -and $script:ActiveSerial) {
+        if ($isPorter) {
+            $st0 = Get-PrivilegeBridgeStatus $script:ActiveSerial
+            if ($st0 -and $st0.PorterPackage) {
+                $detected = Find-BridgeStartCommand $script:ActiveSerial $st0.PorterPackage @("libporter.so", "libshizuku.so", "libstarter.so")
+                if ($detected) { $current = $detected }
+            }
+        } else {
+            $detected = Find-BridgeStartCommand $script:ActiveSerial "moe.shizuku.privileged.api" @("libshizuku.so", "libstarter.so")
+            if ($detected) { $current = $detected }
+        }
+    }
+
+    $hint = if ($isPorter) {
+        "Paste the exact command from Porter (Start by connecting to a computer -> View command).`r`nThe script will save it and automatically use your adb.exe path. Leave empty to use auto-detection."
+    } else {
+        "Paste the exact startup command from Shizuku (e.g., adb shell /data/app/.../libshizuku.so).`r`nThe script will save it and automatically use your adb.exe path. Leave empty to use auto-detection."
+    }
+
+    $entered = Show-CommandInputDialog "Startup Command: $kind" $hint $current
+    if ($null -eq $entered) { return $false }
+
+    if ($isPorter) { $script:PorterCommand = $entered } else { $script:ShizukuCommand = $entered }
+    Save-MonitorConfig
+
+    if ($entered) {
+        Show-Balloon "$kind - Command saved" "Saved custom startup command for $kind." ([System.Windows.Forms.ToolTipIcon]::Info)
+    } else {
+        Show-Balloon "$kind - Auto-detection" "Cleared custom command. The script will auto-detect $kind path." ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+    return $true
+}
+
+function Start-BridgeService([string]$kind, [string]$serial, [bool]$silent = $false) {
     if (-not $serial) {
-        if (-not $silent) { Show-Balloon "Shizuku" "No phone connected via ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+        if (-not $silent) { Show-Balloon $kind "No phone connected via ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
         return $false
     }
-    $sh = 'if [ -f /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh ]; then sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh; elif [ -f /sdcard/Android/data/moe.shizuku.privileged.api/start.sh ]; then sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh; else APK=$(pm path moe.shizuku.privileged.api 2>/dev/null | head -n 1 | cut -d: -f2); if [ x$APK != x ]; then DIR=$(dirname $APK); BIN=$(find $DIR/lib -name libshizuku.so 2>/dev/null | head -n 1); if [ x$BIN != x ]; then $BIN; else echo NO_BIN; fi; else echo NOT_INSTALLED; fi; fi'
-    $res = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 8000 $true
-    if ($res -match 'NOT_INSTALLED') {
-        if (-not $silent) { Show-Balloon "Shizuku" "Shizuku is not installed on this phone." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+
+    $isPorter = ($kind -eq "Porter")
+    $st0 = Get-PrivilegeBridgeStatus $serial
+    $pkg = if ($isPorter) {
+        if ($st0 -and $st0.PorterPackage) { $st0.PorterPackage } else { $null }
+    } else {
+        if ($st0 -and $st0.ShizukuInstalled) { "moe.shizuku.privileged.api" } else { $null }
+    }
+
+    $savedCmd = if ($isPorter) { $script:PorterCommand } else { $script:ShizukuCommand }
+    $bins = if ($isPorter) { @("libporter.so", "libshizuku.so", "libstarter.so") } else { @("libshizuku.so", "libstarter.so") }
+
+    if (-not $pkg -and -not $savedCmd) {
+        if (-not $silent) { Show-Balloon $kind "$kind is not installed on this phone." ([System.Windows.Forms.ToolTipIcon]::Warning) }
         return $false
     }
-    Start-Sleep -Milliseconds 1200
+
+    $cmdToRun = $savedCmd
+    $usedSaved = [bool]$savedCmd
+
+    if (-not $cmdToRun -and $pkg) {
+        $cmdToRun = Find-BridgeStartCommand $serial $pkg $bins
+    }
+
+    # If still no command found, prompt user and save it
+    if (-not $cmdToRun) {
+        if (-not $silent) {
+            $edited = Edit-BridgeCommand $kind
+            if ($edited) {
+                $cmdToRun = if ($isPorter) { $script:PorterCommand } else { $script:ShizukuCommand }
+                $usedSaved = [bool]$cmdToRun
+            }
+        }
+        if (-not $cmdToRun) {
+            if (-not $silent) {
+                Show-Balloon "$kind - Command missing" "Could not auto-detect startup command. Paste it in: Shizuku / Porter -> Set $kind startup command..." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            }
+            return $false
+        }
+    }
+
+    $adbArgs = Normalize-AdbCommandArgs $cmdToRun
+    $res = Invoke-Adb "-s `"$serial`" $adbArgs" 12000 $true
+
+    # If saved command has an outdated app folder hash after an update -> try auto-refreshing it
+    if ($usedSaved -and $pkg -and ($res -match 'No such file|not found|inaccessible')) {
+        $freshCmd = Find-BridgeStartCommand $serial $pkg $bins
+        if ($freshCmd -and $freshCmd -ne $cmdToRun) {
+            if ($isPorter) { $script:PorterCommand = $freshCmd } else { $script:ShizukuCommand = $freshCmd }
+            Save-MonitorConfig
+            $adbArgs = Normalize-AdbCommandArgs $freshCmd
+            $res = Invoke-Adb "-s `"$serial`" $adbArgs" 12000 $true
+        }
+    }
+
+    Start-Sleep -Milliseconds 1300
     $st = Get-PrivilegeBridgeStatus $serial
     Update-BridgeMenuStatus $st
-    if ($st -and $st.ShizukuRunning) {
-        if (-not $silent) { Show-Balloon "Shizuku Started!" "Shizuku service is now running over ADB." ([System.Windows.Forms.ToolTipIcon]::Info) }
+
+    $ok = if ($isPorter) {
+        ($st -and ($st.PorterRunning -or $st.ShizukuRunning))
+    } else {
+        ($st -and $st.ShizukuRunning)
+    }
+
+    if ($ok) {
+        if (-not $silent) {
+            Show-Balloon "$kind started!" "$kind service is now running via ADB." ([System.Windows.Forms.ToolTipIcon]::Info)
+        }
         return $true
     }
+
     if (-not $silent) {
-        Show-Balloon "Shizuku - Notice" "Start command sent, but the service did not appear. Open the Shizuku app once on your phone and try again." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        $shortErr = if ($res) { ($res -replace '\s+', ' ').Trim() } else { "No response from ADB" }
+        if ($shortErr.Length -gt 140) { $shortErr = $shortErr.Substring(0, 140) + "..." }
+        Show-Balloon "$kind - Service not detected" "Command ran, but the service process did not report back. Output: $shortErr" ([System.Windows.Forms.ToolTipIcon]::Warning)
     }
     return $false
 }
 
-function Start-PorterServer([string]$serial, [bool]$silent = $false) {
-    if (-not $serial) {
-        if (-not $silent) { Show-Balloon "Porter" "No phone connected via ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
-        return $false
-    }
-    $st0 = Get-PrivilegeBridgeStatus $serial
-    $pkg = if ($st0 -and $st0.PorterPackage) { $st0.PorterPackage } else { "eu.darken.porter" }
-    if (-not ($st0 -and $st0.PorterPackage)) {
-        if (-not $silent) { Show-Balloon "Porter (d4rken)" "Porter ($pkg) is not installed on this phone." ([System.Windows.Forms.ToolTipIcon]::Warning) }
-        return $false
-    }
+function Start-ShizukuServer([string]$serial, [bool]$silent = $false) {
+    return (Start-BridgeService "Shizuku" $serial $silent)
+}
 
-    $sh = "PKG=$pkg; if [ -f /storage/emulated/0/Android/data/`$PKG/start.sh ]; then sh /storage/emulated/0/Android/data/`$PKG/start.sh; elif [ -f /storage/emulated/0/Android/data/`$PKG/files/start.sh ]; then sh /storage/emulated/0/Android/data/`$PKG/files/start.sh; elif [ -f /sdcard/Android/data/`$PKG/start.sh ]; then sh /sdcard/Android/data/`$PKG/start.sh; else APK=`$(pm path `$PKG 2>/dev/null | head -n 1 | cut -d: -f2); if [ x`$APK != x ]; then DIR=`$(dirname `$APK); BIN=`$(find `$DIR/lib -name 'libporter*.so' -o -name 'libshizuku*.so' 2>/dev/null | head -n 1); if [ x`$BIN != x ]; then `$BIN; else echo NEED_APP_OPEN; fi; else echo NEED_APP_OPEN; fi; fi"
-    $res = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 8000 $true
-    if ($res -match 'NEED_APP_OPEN') {
-        Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
-        if (-not $silent) {
-            Show-Balloon "Porter Opened on Phone" "Opened the Porter app — tap Start or connect via Wireless Debugging / ADB." ([System.Windows.Forms.ToolTipIcon]::Info)
-        }
-        return $false
-    }
-    Start-Sleep -Milliseconds 1200
-    $st = Get-PrivilegeBridgeStatus $serial
-    Update-BridgeMenuStatus $st
-    if ($st -and ($st.PorterRunning -or $st.ShizukuRunning)) {
-        if (-not $silent) { Show-Balloon "Porter Started!" "Porter ($pkg) is now running over ADB." ([System.Windows.Forms.ToolTipIcon]::Info) }
-        return $true
-    }
-    Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
-    if (-not $silent) {
-        Show-Balloon "Porter - Check Phone Screen" "Start triggered and Porter app opened on your phone to complete activation." ([System.Windows.Forms.ToolTipIcon]::Info)
-    }
-    return $false
+function Start-PorterServer([string]$serial, [bool]$silent = $false) {
+    return (Start-BridgeService "Porter" $serial $silent)
 }
 
 function Invoke-CheckAndReconnectBridge([bool]$autoMode = $false) {
@@ -609,10 +844,10 @@ function Invoke-CheckAndReconnectBridge([bool]$autoMode = $false) {
     if ($null -eq $st) { return }
 
     $restarted = @()
-    if ($st.PorterPackage -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
+    if (($st.PorterPackage -or $script:PorterCommand) -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
         if (Start-PorterServer $serial $true) { $restarted += "Porter" }
     }
-    if ($st.ShizukuInstalled -and -not $st.ShizukuRunning -and -not ($restarted -contains "Porter")) {
+    if (($st.ShizukuInstalled -or $script:ShizukuCommand) -and -not $st.ShizukuRunning -and -not ($restarted -contains "Porter")) {
         if (Start-ShizukuServer $serial $true) { $restarted += "Shizuku" }
     }
 
@@ -643,22 +878,21 @@ function Start-SdMaidSeWithBridge {
 
     $pkg = $st.SdMaidPackage
     $bridgeInfo = ""
-    if ($st.PorterPackage -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
+    if (($st.PorterPackage -or $script:PorterCommand) -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
         if (Start-PorterServer $serial $true) { $bridgeInfo = "Started Porter. " }
-    } elseif ($st.ShizukuInstalled -and -not $st.ShizukuRunning -and -not $st.PorterRunning) {
+    } elseif (($st.ShizukuInstalled -or $script:ShizukuCommand) -and -not $st.ShizukuRunning -and -not $st.PorterRunning) {
         if (Start-ShizukuServer $serial $true) { $bridgeInfo = "Started Shizuku. " }
     }
 
-    # Grant helpful ADB permissions (Usage Stats + All Files Access) - safe if already granted
     Invoke-Adb "-s `"$serial`" shell `"appops set $pkg GET_USAGE_STATS allow; appops set $pkg MANAGE_EXTERNAL_STORAGE allow`"" 4000 | Out-Null
     Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
 
     $stFinal = Get-PrivilegeBridgeStatus $serial
     Update-BridgeMenuStatus $stFinal
-    Show-Balloon "SD Maid SE Ready!" "${bridgeInfo}Granted ADB permissions and launched SD Maid SE on your phone." ([System.Windows.Forms.ToolTipIcon]::Info)
+    Show-Balloon "SD Maid SE ready!" "${bridgeInfo}Granted ADB permissions and launched SD Maid SE on the phone." ([System.Windows.Forms.ToolTipIcon]::Info)
 }
 
-# --- System tray icon & context menu ---
+# --- Tray icon and context menu setup ---
 $notify = New-Object System.Windows.Forms.NotifyIcon
 $notify.Icon = $iconGray
 $notify.Text = "ADB Monitor: Starting..."
@@ -672,22 +906,22 @@ $itemStatus = $menu.Items.Add("Status: Checking...")
 $itemStatus.Enabled = $false
 $menu.Items.Add("-") | Out-Null
 
-# MTP storage shortcuts
+# MTP Section
 $itemOpenPhone = $menu.Items.Add("Open Phone (Internal Storage)")
-$itemOpenCard  = $menu.Items.Add("Open SD Card")
+$itemOpenCard  = $menu.Items.Add("Open Card (SD Card)")
 $menuPhotos    = New-Object System.Windows.Forms.ToolStripMenuItem("Open Photos (DCIM\Camera)")
 $itemPhotoCard = $menuPhotos.DropDownItems.Add("From SD Card (Card\DCIM\Camera)")
 $itemPhotoPhone = $menuPhotos.DropDownItems.Add("From Internal Storage (Phone\DCIM\Camera)")
 $menu.Items.Add($menuPhotos) | Out-Null
 $menu.Items.Add("-") | Out-Null
 
-# Wireless ADB section
+# Wi-Fi Section
 $menuWifi       = New-Object System.Windows.Forms.ToolStripMenuItem("ADB over Wi-Fi")
-$itemWifiConn   = $menuWifi.DropDownItems.Add("Connect over Wi-Fi (from USB cable)")
+$itemWifiConn   = $menuWifi.DropDownItems.Add("Connect via Wi-Fi (from USB cable)")
 $itemWifiDiscon = $menuWifi.DropDownItems.Add("Disconnect all Wi-Fi connections")
 $menu.Items.Add($menuWifi) | Out-Null
 
-# ADB Tools section
+# Tools Section
 $menuTools      = New-Object System.Windows.Forms.ToolStripMenuItem("ADB Tools")
 $itemCmd        = $menuTools.DropDownItems.Add("Open ADB Console (CMD)")
 $itemScreenshot = $menuTools.DropDownItems.Add("Take Screenshot (Desktop + Clipboard)")
@@ -695,13 +929,13 @@ $itemApk        = $menuTools.DropDownItems.Add("Install APK file...")
 $itemScrcpy     = $menuTools.DropDownItems.Add("Mirror Phone Screen (scrcpy)")
 $menuTools.DropDownItems.Add("-") | Out-Null
 
-$menuLogs       = New-Object System.Windows.Forms.ToolStripMenuItem("Bug Logs / Diagnostics (ROM Devs)")
+$menuLogs       = New-Object System.Windows.Forms.ToolStripMenuItem("Error Logs / Diagnostics (ROM)")
 $itemLogcatNow  = $menuLogs.DropDownItems.Add("Save current logcat (all buffers)")
 $itemLogcatErr  = $menuLogs.DropDownItems.Add("Save errors & crashes only (logcat E/F + crash)")
-$itemLogcatLive = $menuLogs.DropDownItems.Add("Record live logcat (clear buffer & capture bug)")
+$itemLogcatLive = $menuLogs.DropDownItems.Add("Record live logcat (clear & capture bug)")
 $menuLogs.DropDownItems.Add("-") | Out-Null
 $itemDmesg      = $menuLogs.DropDownItems.Add("Save kernel log (dmesg - requires root)")
-$itemBugreport  = $menuLogs.DropDownItems.Add("Generate full bugreport (bugreport.zip)")
+$itemBugreport  = $menuLogs.DropDownItems.Add("Generate full bug report (bugreport.zip)")
 $menuLogs.DropDownItems.Add("-") | Out-Null
 $itemOpenLogs   = $menuLogs.DropDownItems.Add("Open logs folder (Desktop\ADB_Logs)")
 $menuTools.DropDownItems.Add($menuLogs) | Out-Null
@@ -715,17 +949,17 @@ $itemRebDown    = $menuReboot.DropDownItems.Add("Download Mode (Odin - Samsung)"
 $menuTools.DropDownItems.Add($menuReboot) | Out-Null
 $menu.Items.Add($menuTools) | Out-Null
 
-# Battery & Charging section (W, A, time remaining, 80% limit & root cutoff)
+# Battery & Charging Section
 $menuBattery        = New-Object System.Windows.Forms.ToolStripMenuItem("Battery & Charging")
 $itemBatSummary     = $menuBattery.DropDownItems.Add("Battery: no data")
 $itemBatSummary.Enabled = $false
 $itemBatRefresh     = $menuBattery.DropDownItems.Add("Refresh power (W / A) & time now")
 $menuBattery.DropDownItems.Add("-") | Out-Null
 
-$menuChargeLimit    = New-Object System.Windows.Forms.ToolStripMenuItem("Charge Limit (Alert / Cutoff)")
+$menuChargeLimit    = New-Object System.Windows.Forms.ToolStripMenuItem("Charge Limit (alert / cutoff)")
 $script:LimitMenuItems = @{}
 foreach ($limVal in @(0, 75, 80, 85, 90, 95)) {
-    $lbl = if ($limVal -eq 0) { "Off" } elseif ($limVal -eq 80) { "80% (Recommended)" } else { "$limVal%" }
+    $lbl = if ($limVal -eq 0) { "Disabled" } elseif ($limVal -eq 80) { "80% (recommended)" } else { "$limVal%" }
     $mi = New-Object System.Windows.Forms.ToolStripMenuItem($lbl)
     $mi.Tag = $limVal
     $mi.Checked = ($script:ChargeLimit -eq $limVal)
@@ -734,15 +968,23 @@ foreach ($limVal in @(0, 75, 80, 85, 90, 95)) {
 }
 $menuBattery.DropDownItems.Add($menuChargeLimit) | Out-Null
 
-$itemBatCutoffToggle = New-Object System.Windows.Forms.ToolStripMenuItem("Hardware charge cutoff at limit (requires root)")
+$itemBatPopupToggle = New-Object System.Windows.Forms.ToolStripMenuItem("Show popup alert at limit (recommended without root)")
+$itemBatPopupToggle.CheckOnClick = $true
+$itemBatPopupToggle.Checked = $script:ChargeLimitPopup
+$menuBattery.DropDownItems.Add($itemBatPopupToggle) | Out-Null
+
+$itemBatHook        = $menuBattery.DropDownItems.Add("PC command at limit (e.g., Wi-Fi smart plug / uhubctl)...")
+$menuBattery.DropDownItems.Add("-") | Out-Null
+
+$itemBatCutoffToggle = New-Object System.Windows.Forms.ToolStripMenuItem("Hardware charge cutoff on phone (root only)")
 $itemBatCutoffToggle.CheckOnClick = $true
 $itemBatCutoffToggle.Checked = $script:AutoChargeCutoff
 $menuBattery.DropDownItems.Add($itemBatCutoffToggle) | Out-Null
 
-$itemBatResume      = $menuBattery.DropDownItems.Add("Resume charging now (undo cutoff)")
+$itemBatResume      = $menuBattery.DropDownItems.Add("Resume charging now (undo cutoff - root)")
 $menu.Items.Add($menuBattery) | Out-Null
 
-# Shizuku / Porter / SD Maid SE section
+# Shizuku / Porter / SD Maid SE Section
 $menuBridge         = New-Object System.Windows.Forms.ToolStripMenuItem("Shizuku / Porter / SD Maid SE")
 $itemBridgeStatus   = $menuBridge.DropDownItems.Add("Shizuku / Porter: not checked")
 $itemBridgeStatus.Enabled = $false
@@ -752,15 +994,18 @@ $itemStartShizuku   = $menuBridge.DropDownItems.Add("Start / Reconnect Shizuku")
 $itemStartPorter    = $menuBridge.DropDownItems.Add("Start / Reconnect Porter (d4rken)")
 $itemRunSdMaid      = $menuBridge.DropDownItems.Add("Prepare & launch SD Maid SE")
 $menuBridge.DropDownItems.Add("-") | Out-Null
-$itemBridgeAuto     = New-Object System.Windows.Forms.ToolStripMenuItem("Auto-start Shizuku / Porter on connect")
+$itemEditShizukuCmd = $menuBridge.DropDownItems.Add("Set / edit Shizuku startup command...")
+$itemEditPorterCmd  = $menuBridge.DropDownItems.Add("Set / edit Porter startup command...")
+$menuBridge.DropDownItems.Add("-") | Out-Null
+$itemBridgeAuto     = New-Object System.Windows.Forms.ToolStripMenuItem("Auto-start Shizuku/Porter on connect")
 $itemBridgeAuto.CheckOnClick = $true
 $itemBridgeAuto.Checked = $script:AutoReconnectBridge
 $menuBridge.DropDownItems.Add($itemBridgeAuto) | Out-Null
 $menu.Items.Add($menuBridge) | Out-Null
 $menu.Items.Add("-") | Out-Null
 
-# General controls
-$itemCheck   = $menu.Items.Add("Check Now")
+# Basic Section
+$itemCheck   = $menu.Items.Add("Check now")
 $itemRestart = $menu.Items.Add("Restart ADB Server")
 
 $menuPaths      = New-Object System.Windows.Forms.ToolStripMenuItem("Path Settings")
@@ -784,7 +1029,7 @@ function Show-Balloon([string]$title, [string]$msg, [System.Windows.Forms.ToolTi
     $notify.ShowBalloonTip(3500)
 }
 
-# --- Open MTP storage (Phone / SD Card / DCIM\Camera) ---
+# --- Open MTP storage (Phone / Card / DCIM\Camera) ---
 function Get-MtpChild($folder, [string]$pattern) {
     if (-not $folder) { return $null }
     foreach ($it in $folder.Items()) {
@@ -811,9 +1056,9 @@ function Open-PhoneStorage([string]$targetType, [bool]$openCamera = $false) {
 
             foreach ($sub in $folder.Items()) {
                 $match = $false
-                if ($targetType -eq "Card" -and ($sub.Name -eq "Card" -or $sub.Name -match 'Card|SD|External|Karta|Zewn[eę]trz|Karte')) {
+                if ($targetType -eq "Card" -and ($sub.Name -eq "Card" -or $sub.Name -match 'Karta|SD|Zewn[eę]trz|External')) {
                     $match = $true
-                } elseif ($targetType -eq "Phone" -and ($sub.Name -eq "Phone" -or ($sub.Name -match 'Phone|Internal|Shared|Storage|Telefon|Pami[eę][cć]|Wewn[eę]trz|Intern' -and $sub.Name -notmatch 'Card|SD|External|Karta|Zewn[eę]trz|Karte'))) {
+                } elseif ($targetType -eq "Phone" -and ($sub.Name -eq "Phone" -or ($sub.Name -match 'Telefon|Pami[eę][cć]|Internal|Wewn[eę]trz|Shared|Storage' -and $sub.Name -notmatch 'Karta|SD|Card|Zewn[eę]trz|External'))) {
                     $match = $true
                 }
 
@@ -828,7 +1073,7 @@ function Open-PhoneStorage([string]$targetType, [bool]$openCamera = $false) {
                         if ($cam) { $cam.InvokeVerb(); return }
                         $dcim.InvokeVerb(); return
                     }
-                    Show-Balloon "ADB Monitor" "DCIM folder not found in '$($sub.Name)'. Opening root directory." ([System.Windows.Forms.ToolTipIcon]::Info)
+                    Show-Balloon "ADB Monitor" "DCIM folder not found in '$($sub.Name)'. Opening root folder." ([System.Windows.Forms.ToolTipIcon]::Info)
                     $sub.InvokeVerb()
                     return
                 }
@@ -836,9 +1081,9 @@ function Open-PhoneStorage([string]$targetType, [bool]$openCamera = $false) {
         }
 
         if ($foundDevice) {
-            Show-Balloon "ADB Monitor" "Detected $($foundDevice.Name), but '$targetType' is not visible. Unlock the phone screen (MTP / File Transfer mode)." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            Show-Balloon "ADB Monitor" "Detected $($foundDevice.Name), but '$targetType' is not visible. Unlock the screen (MTP mode)." ([System.Windows.Forms.ToolTipIcon]::Warning)
         } else {
-            Show-Balloon "ADB Monitor" "No phone found in This PC (MTP). Check your USB cable and file transfer mode." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            Show-Balloon "ADB Monitor" "No phone found in This PC (MTP). Check the USB cable." ([System.Windows.Forms.ToolTipIcon]::Warning)
         }
     } catch {
         Show-Balloon "ADB Monitor" "Error opening '$targetType': $($_.Exception.Message)" ([System.Windows.Forms.ToolTipIcon]::Error)
@@ -848,7 +1093,7 @@ function Open-PhoneStorage([string]$targetType, [bool]$openCamera = $false) {
 # --- ADB Tools ---
 function Connect-AdbWifi {
     if (-not $script:UsbSerial) {
-        Show-Balloon "ADB Wi-Fi" "Connect your phone via USB cable first (make sure the dot is green)." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        Show-Balloon "ADB Wi-Fi" "First connect your phone via USB cable (and ensure the tray icon is green)." ([System.Windows.Forms.ToolTipIcon]::Warning)
         return
     }
     [System.Windows.Forms.Application]::DoEvents()
@@ -862,11 +1107,11 @@ function Connect-AdbWifi {
     }
 
     if (-not $ip) {
-        Show-Balloon "ADB Wi-Fi" "Could not detect the phone's IP address. Connect it to the same Wi-Fi network as this PC." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        Show-Balloon "ADB Wi-Fi" "Could not detect phone IP address. Enable Wi-Fi on your phone (same network as PC)." ([System.Windows.Forms.ToolTipIcon]::Warning)
         return
     }
 
-    Show-Balloon "ADB Wi-Fi" "Switching to wireless mode ($ip`:5555)..." ([System.Windows.Forms.ToolTipIcon]::Info)
+    Show-Balloon "ADB Wi-Fi" "Switching to Wi-Fi mode ($ip`:5555)..." ([System.Windows.Forms.ToolTipIcon]::Info)
     Invoke-Adb "-s `"$($script:UsbSerial)`" tcpip 5555" 4000 | Out-Null
     Start-Sleep -Milliseconds 1500
     $res = Invoke-Adb "connect $ip`:5555" 5000 $true
@@ -908,10 +1153,10 @@ function Take-Screenshot {
             $img = [System.Drawing.Image]::FromStream($ms)
             [System.Windows.Forms.Clipboard]::SetImage($img)
             $img.Dispose(); $ms.Dispose()
-            Show-Balloon "Screenshot Saved!" "Saved to Desktop (Screenshot_$stamp.png) and copied to clipboard." ([System.Windows.Forms.ToolTipIcon]::Info)
+            Show-Balloon "Screenshot saved!" "Saved to Desktop (Screenshot_$stamp.png) and copied to clipboard." ([System.Windows.Forms.ToolTipIcon]::Info)
         } else {
             Remove-Item $outFile -Force -ErrorAction SilentlyContinue
-            Show-Balloon "Screenshot - Error" "Failed to capture image from the phone." ([System.Windows.Forms.ToolTipIcon]::Error)
+            Show-Balloon "Screenshot - Error" "Failed to capture image from phone." ([System.Windows.Forms.ToolTipIcon]::Error)
         }
     } catch {
         Show-Balloon "Screenshot - Error" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
@@ -924,7 +1169,7 @@ function Install-Apk {
         return
     }
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
-    $dlg.Title = "Select an APK file to install on the phone"
+    $dlg.Title = "Select APK file to install on the phone"
     $dlg.Filter = "APK files (*.apk)|*.apk|All files (*.*)|*.*"
     if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
 
@@ -935,7 +1180,7 @@ function Install-Apk {
 
     $res = Invoke-Adb "-s `"$($script:ActiveSerial)`" install -r `"$apk`"" 60000 $true
     if ($res -match "Success") {
-        Show-Balloon "Installation Complete!" "Successfully installed: $name" ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Installation complete!" "Successfully installed: $name" ([System.Windows.Forms.ToolTipIcon]::Info)
     } else {
         Show-Balloon "APK Install Error" "Failed to install $name`: $res" ([System.Windows.Forms.ToolTipIcon]::Error)
     }
@@ -960,7 +1205,7 @@ function Invoke-PhoneReboot([string]$mode, [string]$label) {
         return
     }
     $ans = [System.Windows.Forms.MessageBox]::Show(
-        "Are you sure you want to reboot the phone into: $label?",
+        "Are you sure you want to reboot the phone ($label)?",
         "Confirm Reboot",
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question
@@ -972,7 +1217,7 @@ function Invoke-PhoneReboot([string]$mode, [string]$label) {
     }
 }
 
-# --- Diagnostic logs & bugreports (logcat / dmesg / bugreport.zip for ROM developers) ---
+# --- Event logs & bug reports (logcat / dmesg / bugreport for ROM developers) ---
 function Get-LogDirectory {
     $desktop = [Environment]::GetFolderPath("Desktop")
     $dir = Join-Path $desktop "ADB_Logs"
@@ -1077,8 +1322,8 @@ function Save-LogcatSnapshot([bool]$errorsOnly = $false) {
         return
     }
     $serial = $script:ActiveSerial
-    $label = if ($errorsOnly) { "Logcat (Errors & Crashes Only)" } else { "Logcat (Full Buffer Dump)" }
-    Show-Balloon "Logcat" "Capturing logcat from the phone..." ([System.Windows.Forms.ToolTipIcon]::Info)
+    $label = if ($errorsOnly) { "Logcat (Errors & Crashes)" } else { "Logcat (Full Buffer Dump)" }
+    Show-Balloon "Logcat" "Capturing logcat from phone..." ([System.Windows.Forms.ToolTipIcon]::Info)
     [System.Windows.Forms.Application]::DoEvents()
 
     try {
@@ -1102,7 +1347,7 @@ function Save-LogcatSnapshot([bool]$errorsOnly = $false) {
         }
 
         if ($res.TimedOut) {
-            Show-Balloon "Logcat - Error" "Timed out while reading logcat from the phone." ([System.Windows.Forms.ToolTipIcon]::Error)
+            Show-Balloon "Logcat - Error" "Timed out waiting for logcat from phone." ([System.Windows.Forms.ToolTipIcon]::Error)
             return
         }
 
@@ -1112,7 +1357,7 @@ function Save-LogcatSnapshot([bool]$errorsOnly = $false) {
 
         $sizeStr = Format-FileSize ((Get-Item $outFile).Length)
         $fileName = Split-Path $outFile -Leaf
-        Show-Balloon "Logcat Saved!" "$fileName ($sizeStr) in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Logcat saved!" "$fileName ($sizeStr) in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
         Show-SavedLogInExplorer $outFile
     } catch {
         Show-Balloon "Logcat - Error" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
@@ -1141,8 +1386,7 @@ function Toggle-LiveLogcat {
         $rawFile   = Join-Path $env:TEMP "adb_monitor_logcat_${stamp}.raw"
         $errFile   = Join-Path $env:TEMP "adb_monitor_logcat_${stamp}.err"
 
-        $header = Get-DeviceLogHeader $serial "Live Logcat Recording"
-        # Clear old buffer so the recording only contains the reproduced issue
+        $header = Get-DeviceLogHeader $serial "Live Logcat (Bug Recording)"
         Invoke-Adb "-s `"$serial`" logcat -c" 4000 | Out-Null
 
         $argStr = "-s `"$serial`" logcat -v threadtime"
@@ -1155,7 +1399,7 @@ function Toggle-LiveLogcat {
         $script:LogcatHeaderText = $header
 
         $itemLogcatLive.Text = "Stop live logcat recording (RECORDING...)"
-        Show-Balloon "Live Logcat Started!" "Buffer cleared. Reproduce the bug on your phone, then click 'Stop live logcat recording'." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Live logcat started!" "Buffer cleared. Reproduce the bug on your phone, then click 'Stop live logcat recording'." ([System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
         Show-Balloon "Live Logcat - Error" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
     }
@@ -1173,7 +1417,7 @@ function Stop-LiveLogcat([bool]$autoStopped = $false) {
     $script:LogcatErrFile    = $null
     $script:LogcatFinalFile  = $null
     $script:LogcatHeaderText = $null
-    $itemLogcatLive.Text     = "Record live logcat (clear buffer & capture bug)"
+    $itemLogcatLive.Text     = "Record live logcat (clear & capture bug)"
 
     if ($p) {
         try {
@@ -1204,9 +1448,9 @@ function Stop-LiveLogcat([bool]$autoStopped = $false) {
             $sizeStr = Format-FileSize ((Get-Item $finalFile).Length)
             $fileName = Split-Path $finalFile -Leaf
             if ($autoStopped) {
-                Show-Balloon "Live Logcat Stopped" "Saved captured log ($fileName, $sizeStr) in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
+                Show-Balloon "Live logcat stopped" "Saved captured log ($fileName, $sizeStr) in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
             } else {
-                Show-Balloon "Live Logcat Saved!" "$fileName ($sizeStr) in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
+                Show-Balloon "Live logcat saved!" "$fileName ($sizeStr) in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
                 Show-SavedLogInExplorer $finalFile
             }
         }
@@ -1224,7 +1468,7 @@ function Save-DmesgLog {
         return
     }
     $serial = $script:ActiveSerial
-    Show-Balloon "Kernel Log (dmesg)" "Fetching kernel log from the phone..." ([System.Windows.Forms.ToolTipIcon]::Info)
+    Show-Balloon "Kernel Log (dmesg)" "Fetching kernel log from phone..." ([System.Windows.Forms.ToolTipIcon]::Info)
     [System.Windows.Forms.Application]::DoEvents()
 
     try {
@@ -1242,7 +1486,7 @@ function Save-DmesgLog {
         }
 
         if ($denied) {
-            Show-Balloon "Kernel Log (dmesg) - Access Denied" "Reading dmesg requires root. Use 'Generate full bugreport (bugreport.zip)' instead — it includes kernel logs without root." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            Show-Balloon "Kernel Log (dmesg) - Access Denied" "Reading dmesg requires root. Use 'Generate full bug report (bugreport.zip)' instead — it includes kernel logs without root." ([System.Windows.Forms.ToolTipIcon]::Warning)
             return
         }
 
@@ -1257,7 +1501,7 @@ function Save-DmesgLog {
 
         $sizeStr = Format-FileSize ((Get-Item $outFile).Length)
         $fileName = Split-Path $outFile -Leaf
-        Show-Balloon "Kernel Log (dmesg) Saved!" "$fileName ($sizeStr) in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Kernel log (dmesg) saved!" "$fileName ($sizeStr) in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
         Show-SavedLogInExplorer $outFile
     } catch {
         Show-Balloon "Kernel Log (dmesg) - Error" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
@@ -1266,11 +1510,11 @@ function Save-DmesgLog {
 
 function Start-Bugreport {
     if ($script:BugreportProcess) {
-        Show-Balloon "Bugreport" "Full bugreport generation is already in progress. Please wait for completion." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Bugreport.zip" "A full bug report is already being generated. Please wait for the completion notice." ([System.Windows.Forms.ToolTipIcon]::Info)
         return
     }
     if (-not $script:ActiveSerial) {
-        Show-Balloon "Bugreport" "No phone connected via ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        Show-Balloon "Bugreport.zip" "No phone connected via ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
         return
     }
 
@@ -1293,9 +1537,9 @@ function Start-Bugreport {
 
         $itemBugreport.Text    = "Generating bugreport.zip (in progress...)"
         $itemBugreport.Enabled = $false
-        Show-Balloon "Generating bugreport.zip..." "Collecting full diagnostic package (logcat, dmesg, dumpsys). This takes 1-3 minutes — you will be notified when done." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Generating bugreport.zip..." "Collecting full bug report (logcat, dmesg, dumpsys). This may take 1–3 minutes — you will be notified when done." ([System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
-        Show-Balloon "Bugreport - Error" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+        Show-Balloon "Bugreport.zip - Error" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
     }
 }
 
@@ -1313,7 +1557,7 @@ function Check-BackgroundLogs {
         $script:BugreportTargetZip = $null
         $script:BugreportOutFile   = $null
         $script:BugreportErrFile   = $null
-        $itemBugreport.Text        = "Generate full bugreport (bugreport.zip)"
+        $itemBugreport.Text        = "Generate full bug report (bugreport.zip)"
         $itemBugreport.Enabled     = $true
 
         $errMsg = ""
@@ -1327,11 +1571,11 @@ function Check-BackgroundLogs {
         if ($zipPath -and (Test-Path $zipPath) -and ((Get-Item $zipPath).Length -gt 1024)) {
             $sizeStr = Format-FileSize ((Get-Item $zipPath).Length)
             $fileName = Split-Path $zipPath -Leaf
-            Show-Balloon "Full bugreport.zip Ready!" "$fileName ($sizeStr) saved to Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
+            Show-Balloon "Bugreport.zip ready!" "$fileName ($sizeStr) saved in Desktop\ADB_Logs." ([System.Windows.Forms.ToolTipIcon]::Info)
             Show-SavedLogInExplorer $zipPath
         } else {
-            if (-not $errMsg) { $errMsg = "Failed to create bugreport.zip (check USB/ADB connection)." }
-            Show-Balloon "Bugreport Error" $errMsg ([System.Windows.Forms.ToolTipIcon]::Error)
+            if (-not $errMsg) { $errMsg = "Failed to create bugreport.zip (check phone connection)." }
+            Show-Balloon "Bugreport.zip Error" $errMsg ([System.Windows.Forms.ToolTipIcon]::Error)
         }
     }
 }
@@ -1364,7 +1608,7 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
 
     if ($output -eq "TIMEOUT") {
         $notify.Icon = $iconYellow
-        Set-TrayText "ADB Monitor: Unresponsive - restarting..."
+        Set-TrayText "ADB Monitor: Hung - restarting..."
         if (((Get-Date) - $script:LastAutoRestart).TotalSeconds -gt 30) {
             $script:LastAutoRestart = Get-Date
             Show-Balloon "ADB Monitor" "ADB server hung. Restarting automatically..." ([System.Windows.Forms.ToolTipIcon]::Warning)
@@ -1399,7 +1643,6 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
     $script:ActiveSerial = if ($usbSerial) { $usbSerial } else { $wifiSerial }
     $script:ActiveModel = $model
 
-    # If ADB sees no device, check every 6s whether Windows sees an Android phone on USB (ignoring flash drives)
     if ($state -eq "none") {
         $script:UsbCheckCounter++
         if ($forceBalloon -or $script:LastState -eq "usb_no_adb" -or ($script:UsbCheckCounter % 2 -eq 1)) {
@@ -1416,7 +1659,6 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
         $script:UsbPhoneName = $null
     }
 
-    # Refresh battery telemetry (every 15s while charging, or every 30s otherwise)
     if ($state -eq "device") {
         $batInterval = if ($script:BatteryIsCharging) { 15 } else { 30 }
         $needBat = ($script:LastState -ne "device") -or $forceBalloon -or (((Get-Date) - $script:LastBatteryCheck).TotalSeconds -ge $batInterval)
@@ -1470,7 +1712,7 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
             $notify.Icon = $iconYellow
             Set-TrayText "ADB Monitor: Unauthorized!"
             $itemStatus.Text = "Status: Unauthorized"
-            Show-Balloon "ADB - Authorization Required" "Unlock your phone and tap Allow on the USB debugging prompt." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            Show-Balloon "ADB - Authorization Required" "Unlock your phone and tap Allow USB Debugging." ([System.Windows.Forms.ToolTipIcon]::Warning)
         }
         "offline" {
             $notify.Icon = $iconYellow
@@ -1478,7 +1720,7 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
             $itemStatus.Text = "Status: Offline"
             if (((Get-Date) - $script:LastAutoRestart).TotalSeconds -gt 30) {
                 $script:LastAutoRestart = Get-Date
-                Show-Balloon "ADB - Device Offline" "Automatically restarting the ADB server..." ([System.Windows.Forms.ToolTipIcon]::Warning)
+                Show-Balloon "ADB - Device Offline" "Automatically restarting ADB server..." ([System.Windows.Forms.ToolTipIcon]::Warning)
                 Restart-AdbServer $false
                 $script:LastState = "retry"
             }
@@ -1488,14 +1730,14 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
             $phoneLabel = if ($script:UsbPhoneName) { $script:UsbPhoneName } else { "Android Smartphone" }
             Set-TrayText "ADB Monitor: $phoneLabel (USB, no ADB!)"
             $itemStatus.Text = "Status: $phoneLabel - USB detected, no ADB!"
-            Show-Balloon "Phone ($phoneLabel) detected on USB, but ADB cannot see it!" "Check USB Debugging, File Transfer (MTP) mode, or click Restart ADB Server." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            Show-Balloon "Phone detected ($phoneLabel) on USB, but ADB cannot see it!" "Check USB Debugging, File Transfer (MTP) mode, or click Restart ADB Server." ([System.Windows.Forms.ToolTipIcon]::Warning)
         }
         default {
             $notify.Icon = $iconGray
             Set-TrayText "ADB Monitor: No phone connected"
-            $itemStatus.Text = "Status: No device"
+            $itemStatus.Text = "Status: No phone"
             if ($prevState -eq "device" -or $forceBalloon) {
-                Show-Balloon "ADB Disconnected" "No Android smartphone detected." ([System.Windows.Forms.ToolTipIcon]::None)
+                Show-Balloon "ADB Disconnected" "No connected smartphone detected." ([System.Windows.Forms.ToolTipIcon]::None)
             }
         }
     }
@@ -1510,7 +1752,7 @@ $itemPhotoPhone.Add_Click({ Open-PhoneStorage "Phone" $true })
 $itemWifiConn.Add_Click({ Connect-AdbWifi })
 $itemWifiDiscon.Add_Click({
     Invoke-Adb "disconnect" 4000 | Out-Null
-    Show-Balloon "ADB Wi-Fi" "Disconnected all wireless ADB connections." ([System.Windows.Forms.ToolTipIcon]::Info)
+    Show-Balloon "ADB Wi-Fi" "Disconnected all wireless connections." ([System.Windows.Forms.ToolTipIcon]::Info)
     $script:LastState = "retry"
     Update-AdbStatus $false
 })
@@ -1535,7 +1777,7 @@ $itemRebRecov.Add_Click({ Invoke-PhoneReboot "recovery" "Recovery Mode" })
 $itemRebBoot.Add_Click({ Invoke-PhoneReboot "bootloader" "Bootloader / Fastboot Mode" })
 $itemRebDown.Add_Click({ Invoke-PhoneReboot "download" "Download Mode (Odin)" })
 
-# Battery & charge limit handlers
+# Battery & charge limit events
 $itemBatRefresh.Add_Click({
     if (-not $script:ActiveSerial) {
         Show-Balloon "Battery" "No phone connected via ADB." ([System.Windows.Forms.ToolTipIcon]::Warning)
@@ -1557,19 +1799,37 @@ foreach ($limKey in @($script:LimitMenuItems.Keys)) {
             $script:LimitMenuItems[$k].Checked = ($k -eq $chosen)
         }
         Save-MonitorConfig
-        $msg = if ($chosen -eq 0) { "Charge limit alerts disabled." } else { "Charge limit set to $chosen%." }
+        $msg = if ($chosen -eq 0) { "Charge limit has been disabled." } else { "Charge limit set to $chosen%." }
         Show-Balloon "Charge Limit" $msg ([System.Windows.Forms.ToolTipIcon]::Info)
     })
 }
+
+$itemBatPopupToggle.Add_Click({
+    $script:ChargeLimitPopup = $itemBatPopupToggle.Checked
+    Save-MonitorConfig
+    $msg = if ($script:ChargeLimitPopup) { "A prominent popup alert with sound will appear when the limit is reached." } else { "Popup alert disabled — only a tray notification will appear." }
+    Show-Balloon "Charge Alert" $msg ([System.Windows.Forms.ToolTipIcon]::Info)
+})
+
+$itemBatHook.Add_Click({
+    $hint = "Optional: enter a Windows (CMD) command to run when the charge limit is reached`r`n(e.g., turn off a Wi-Fi smart plug via curl or disable a PPPS USB hub port via uhubctl). Leave empty to disable."
+    $val = Show-CommandInputDialog "PC Command at Charge Limit" $hint $script:ChargeCutoffHook
+    if ($null -ne $val) {
+        $script:ChargeCutoffHook = $val
+        Save-MonitorConfig
+        $msg = if ($val) { "Saved PC command to run at charge limit." } else { "Cleared custom PC command at charge limit." }
+        Show-Balloon "Charge Limit" $msg ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+})
 
 $itemBatCutoffToggle.Add_Click({
     $script:AutoChargeCutoff = $itemBatCutoffToggle.Checked
     $script:ChargeLimitNotified = $false
     Save-MonitorConfig
     if ($script:AutoChargeCutoff) {
-        Show-Balloon "Hardware Charge Cutoff (Root)" "Will attempt hardware cutoff at $($script:ChargeLimit)% (requires root; falls back to notification without root)." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Charge Cutoff (root only)" "Enabled on-device hardware cutoff attempt (root only; without root the alert will still trigger)." ([System.Windows.Forms.ToolTipIcon]::Info)
     } else {
-        Show-Balloon "Hardware Charge Cutoff" "Disabled — notification-only alert will be shown at the charge limit." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Charge Cutoff" "Disabled on-device cutoff — only the alert will trigger at limit." ([System.Windows.Forms.ToolTipIcon]::Info)
     }
 })
 
@@ -1581,21 +1841,23 @@ $itemBatResume.Add_Click({
     $res = Set-PhoneChargingState $script:ActiveSerial $true
     $script:ChargeCutoffActive = $false
     if ($res.Success) {
-        Show-Balloon "Charging Resumed!" "Normal battery charging has been restored on your phone." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Charging resumed!" "Restored normal battery charging on the phone." ([System.Windows.Forms.ToolTipIcon]::Info)
     } else {
-        Show-Balloon "Battery" "No active hardware cutoff detected or root is unavailable." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        Show-Balloon "Battery" "No active hardware cutoff detected or device is not rooted." ([System.Windows.Forms.ToolTipIcon]::Warning)
     }
 })
 
-# Shizuku / Porter / SD Maid SE handlers
+# Shizuku / Porter / SD Maid SE events
 $itemBridgeCheck.Add_Click({ Invoke-CheckAndReconnectBridge $false })
 $itemStartShizuku.Add_Click({ Start-ShizukuServer $script:ActiveSerial $false | Out-Null })
 $itemStartPorter.Add_Click({ Start-PorterServer $script:ActiveSerial $false | Out-Null })
 $itemRunSdMaid.Add_Click({ Start-SdMaidSeWithBridge })
+$itemEditShizukuCmd.Add_Click({ Edit-BridgeCommand "Shizuku" | Out-Null })
+$itemEditPorterCmd.Add_Click({ Edit-BridgeCommand "Porter" | Out-Null })
 $itemBridgeAuto.Add_Click({
     $script:AutoReconnectBridge = $itemBridgeAuto.Checked
     Save-MonitorConfig
-    $msg = if ($script:AutoReconnectBridge) { "Enabled auto-start for Shizuku / Porter when a phone connects." } else { "Disabled auto-start for Shizuku / Porter." }
+    $msg = if ($script:AutoReconnectBridge) { "Enabled auto-starting Shizuku/Porter when phone connects." } else { "Disabled auto-starting Shizuku/Porter." }
     Show-Balloon "Shizuku / Porter" $msg ([System.Windows.Forms.ToolTipIcon]::Info)
 })
 
@@ -1631,7 +1893,7 @@ $itemExit.Add_Click({
     [System.Windows.Forms.Application]::Exit()
 })
 
-# Poll every 3 seconds
+# 3-second polling timer
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 3000
 $timer.Add_Tick({ Update-AdbStatus $false })

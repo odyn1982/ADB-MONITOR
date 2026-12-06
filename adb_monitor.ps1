@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# ADB Monitor v2.3 (PL)
+# ADB Monitor v2.4 (PL)
 # ============================================================
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -9,7 +9,7 @@ $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, "Global\ADBMonitorTrayApp", [ref]$createdNew)
 if (-not $createdNew) { exit }
 
-$script:AppVersion          = "2.3"
+$script:AppVersion          = "2.4"
 $script:AdbConfigFile       = Join-Path $PSScriptRoot "adb_path.txt"
 $script:ScrcpyConfigFile    = Join-Path $PSScriptRoot "scrcpy_path.txt"
 $script:MonitorConfigFile   = Join-Path $PSScriptRoot "adb_monitor_config.txt"
@@ -28,9 +28,13 @@ $script:LastAutoRestart     = [DateTime]::MinValue
 $script:UsbCheckCounter     = 0
 $script:ChargeLimit         = 80
 $script:AutoChargeCutoff    = $false
+$script:ChargeLimitPopup    = $true
+$script:ChargeCutoffHook    = ""
 $script:ChargeLimitNotified = $false
 $script:ChargeCutoffActive  = $false
 $script:AutoReconnectBridge = $false
+$script:ShizukuCommand      = ""
+$script:PorterCommand       = ""
 $script:BridgeStatusText    = "Shizuku / Porter: nie sprawdzono"
 $script:LogcatProcess       = $null
 $script:LogcatRawFile       = $null
@@ -53,7 +57,11 @@ function Load-MonitorConfig {
                 switch ($k) {
                     "ChargeLimit"         { $n = 0; if ([int]::TryParse($v, [ref]$n)) { $script:ChargeLimit = $n } }
                     "AutoChargeCutoff"    { $script:AutoChargeCutoff = ($v -eq "1" -or $v -eq "True") }
+                    "ChargeLimitPopup"    { $script:ChargeLimitPopup = ($v -eq "1" -or $v -eq "True") }
+                    "ChargeCutoffHook"    { $script:ChargeCutoffHook = $v }
                     "AutoReconnectBridge" { $script:AutoReconnectBridge = ($v -eq "1" -or $v -eq "True") }
+                    "ShizukuCommand"      { $script:ShizukuCommand = $v }
+                    "PorterCommand"       { $script:PorterCommand = $v }
                 }
             }
         }
@@ -65,13 +73,67 @@ function Save-MonitorConfig {
         $lines = @(
             "ChargeLimit=$($script:ChargeLimit)",
             "AutoChargeCutoff=$(if ($script:AutoChargeCutoff) { 1 } else { 0 })",
-            "AutoReconnectBridge=$(if ($script:AutoReconnectBridge) { 1 } else { 0 })"
+            "ChargeLimitPopup=$(if ($script:ChargeLimitPopup) { 1 } else { 0 })",
+            "ChargeCutoffHook=$($script:ChargeCutoffHook)",
+            "AutoReconnectBridge=$(if ($script:AutoReconnectBridge) { 1 } else { 0 })",
+            "ShizukuCommand=$($script:ShizukuCommand)",
+            "PorterCommand=$($script:PorterCommand)"
         )
         Set-Content -Path $script:MonitorConfigFile -Value $lines -Force -Encoding UTF8
     } catch {}
 }
 
 Load-MonitorConfig
+
+# --- Okno wprowadzania komendy (WinForms) ---
+function Show-CommandInputDialog([string]$title, [string]$promptText, [string]$defaultValue = "") {
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = $title
+    $form.Size = New-Object System.Drawing.Size(640, 215)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.TopMost = $true
+
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Location = New-Object System.Drawing.Point(14, 14)
+    $lbl.Size = New-Object System.Drawing.Size(596, 60)
+    $lbl.Text = $promptText
+    $form.Controls.Add($lbl)
+
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Location = New-Object System.Drawing.Point(14, 82)
+    $tb.Size = New-Object System.Drawing.Size(596, 24)
+    $tb.Text = $defaultValue
+    $form.Controls.Add($tb)
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.Text = "Zapisz"
+    $btnOk.Location = New-Object System.Drawing.Point(434, 126)
+    $btnOk.Size = New-Object System.Drawing.Size(84, 30)
+    $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.Controls.Add($btnOk)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = "Anuluj"
+    $btnCancel.Location = New-Object System.Drawing.Point(526, 126)
+    $btnCancel.Size = New-Object System.Drawing.Size(84, 30)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.Controls.Add($btnCancel)
+
+    $form.AcceptButton = $btnOk
+    $form.CancelButton = $btnCancel
+
+    $res = $form.ShowDialog()
+    $val = $tb.Text.Trim()
+    $form.Dispose()
+
+    if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
+        return $val
+    }
+    return $null
+}
 
 # --- Kolorowe ikony do zasobnika ---
 function New-DotIcon([System.Drawing.Color]$color) {
@@ -288,7 +350,7 @@ function Get-ConnectedAndroidUsb {
     }
 }
 
-# --- Zaawansowana telemetria baterii (W, A, V, czas do pełna, limit 80% i odcięcie) ---
+# --- Zaawansowana telemetria baterii (W, A, V, czas do pełna, limit i alarm/odcięcie) ---
 function Format-DurationMinutes([double]$minutes) {
     $totalMin = [int][Math]::Round($minutes)
     if ($totalMin -lt 1) { return "<1 min" }
@@ -346,7 +408,7 @@ function Get-BatteryTelemetry([string]$serial) {
         elseif ($rawV -gt 100) { $volts = $rawV / 1000.0 }
     }
 
-    # Natężenie prądu (A) — obsługa µA (Qualcomm/LG) oraz mA (Samsung Exynos)
+    # Natężenie prądu (A)
     $amps = $null
     $rawCurr = $null
     if ($out -match '(?m)^SYS_current_now=(-?\d+)') { $rawCurr = [double]$matches[1] }
@@ -393,7 +455,6 @@ function Get-BatteryTelemetry([string]$serial) {
         }
     }
 
-    # Krótki tekst (tooltip max 63 znaki) i pełny opis (menu)
     $shortParts = @("$level%")
     $detailParts = @("$level%")
 
@@ -456,6 +517,16 @@ function Set-PhoneChargingState([string]$serial, [bool]$enable) {
     return @{ Success = $false; Reason = "UNSUPPORTED" }
 }
 
+function Invoke-ChargeLimitHook {
+    if (-not $script:ChargeCutoffHook) { return $false }
+    try {
+        Start-Process "cmd.exe" -ArgumentList "/c $($script:ChargeCutoffHook)" -WindowStyle Hidden
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Test-BatteryChargeLimit($batInfo, [string]$serial) {
     if ($null -eq $batInfo -or -not $serial) { return }
     $limit = $script:ChargeLimit
@@ -484,25 +555,72 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
         $script:ChargeLimitNotified = $true
         try { [System.Media.SystemSounds]::Exclamation.Play() } catch {}
 
+        $cutSucceeded = $false
+        $extraNote = ""
+
         if ($script:AutoChargeCutoff) {
             $cut = Set-PhoneChargingState $serial $false
             if ($cut.Success) {
                 $script:ChargeCutoffActive = $true
-                Show-Balloon "Limit ładowania $limit% osiągnięty!" "Bateria ma $($batInfo.Level)%. Odcięto ładowanie sprzętowo (root). Aby wznowić, użyj menu Bateria." ([System.Windows.Forms.ToolTipIcon]::Info)
+                $cutSucceeded = $true
+                Show-Balloon "Limit ładowania $limit% osiągnięty!" "Bateria ma $($batInfo.Level)%. Odcięto ładowanie sprzętowo (root)." ([System.Windows.Forms.ToolTipIcon]::Info)
             } else {
-                $hint = if ($cut.Reason -eq "NO_ROOT") { "Odcięcie sprzętowe wymaga roota — odłącz kabel USB ręcznie." } else { "Ten kernel nie wspiera odcięcia sysfs — odłącz kabel USB ręcznie." }
-                Show-Balloon "Limit ładowania $limit% osiągnięty! ($($batInfo.Level)%)" $hint ([System.Windows.Forms.ToolTipIcon]::Warning)
+                $extraNote = if ($cut.Reason -eq "NO_ROOT") {
+                    "`r`n`r`nUwaga: Odcięcie sprzętowe w telefonie wymaga roota — Android bez roota blokuje zmianę stanu ładowania."
+                } else {
+                    "`r`n`r`nUwaga: Ten kernel nie wspiera odcięcia sysfs."
+                }
             }
-        } else {
-            Show-Balloon "Limit ładowania $limit% osiągnięty!" "Bateria osiągnęła $($batInfo.Level)%. Możesz już odłączyć kabel USB, aby chronić baterię." ([System.Windows.Forms.ToolTipIcon]::Info)
+        }
+
+        if (-not $cutSucceeded -and $script:ChargeCutoffHook) {
+            if (Invoke-ChargeLimitHook) {
+                $extraNote += "`r`n`r`nUruchomiono własną komendę PC odcięcia ładowania."
+            }
+        }
+
+        if (-not $cutSucceeded) {
+            Show-Balloon "Limit ładowania $limit% osiągnięty! ($($batInfo.Level)%)" "Odłącz kabel USB, aby chronić baterię." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            if ($script:ChargeLimitPopup) {
+                if ($timer) { $timer.Stop() }
+                try {
+                    [System.Windows.Forms.MessageBox]::Show(
+                        "Bateria w telefonie $($script:ActiveModel) osiągnęła $($batInfo.Level)% (ustawiony limit: $limit%).`r`nOdłącz teraz kabel USB, aby chronić baterię.$extraNote",
+                        "ADB Monitor - Limit ładowania $limit%",
+                        [System.Windows.Forms.MessageBoxButtons]::OK,
+                        [System.Windows.Forms.MessageBoxIcon]::Information,
+                        [System.Windows.Forms.MessageBoxDefaultButton]::Button1,
+                        [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly
+                    ) | Out-Null
+                } finally {
+                    if ($timer) { $timer.Start() }
+                }
+            }
         }
     }
 }
 
 # --- Obsługa Shizuku, Porter (d4rken-org/porter) i SD Maid SE ---
+function Normalize-AdbCommandArgs([string]$rawCmd) {
+    if (-not $rawCmd) { return "" }
+    $cmd = $rawCmd.Trim()
+    $cmd = $cmd -replace '^&\s*', ''
+    $cmd = $cmd -replace '^"[^"]*adb(?:\.exe)?"\s+', ''
+    $cmd = $cmd -replace "^'[^']*adb(?:\.exe)?'\s+", ''
+    $cmd = $cmd -replace '^(?:\.[\\/])?(?:[^\s]*[\\/])?adb(?:\.exe)?\s+', ''
+    $cmd = $cmd -replace '^-s\s+\S+\s+', ''
+    $cmd = $cmd.Trim()
+    if (-not $cmd) { return "" }
+    if ($cmd -notmatch '^(?i)shell\s+') {
+        $cmd = "shell $cmd"
+    }
+    return $cmd
+}
+
 function Get-PrivilegeBridgeStatus([string]$serial) {
     if (-not $serial) { return $null }
-    $sh = 'echo SHIZUKU_PKG=$(pm path moe.shizuku.privileged.api 2>/dev/null | head -n 1); echo PORTER_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.porter | head -n 1 | cut -d: -f2); echo SDMSE_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.sdmse | head -n 1 | cut -d: -f2); echo SHIZUKU_RUN=$((ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -E ''shizuku_server|app_process.*shizuku'' | grep -v grep | head -n 1); echo PORTER_RUN=$((ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -iE ''porter_server|app_process.*porter|eu\.darken\.porter.*(server|daemon)'' | grep -v grep | head -n 1)'
+    # Uwaga: spacja po $( w "$( (ps ..." jest krytyczna dla Android mksh (bez niej $(( to arytmetyka!)
+    $sh = 'echo SHIZUKU_PKG=$(pm path moe.shizuku.privileged.api 2>/dev/null | head -n 1); echo PORTER_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.porter | head -n 1 | cut -d: -f2); echo SDMSE_PKG=$(pm list packages 2>/dev/null | grep -i eu.darken.sdmse | head -n 1 | cut -d: -f2); echo SHIZUKU_RUN=$( (ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -E ''shizuku_server|rikka\.shizuku\.server|app_process.*shizuku'' | grep -v grep | head -n 1); echo PORTER_RUN=$( (ps -A -o ARGS 2>/dev/null || ps -A 2>/dev/null || ps 2>/dev/null) | grep -iE ''porter_server|eu\.darken\.porter.*(server|daemon|starter)|app_process.*porter'' | grep -v grep | head -n 1)'
     $out = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 5000
     if (-not $out -or $out -eq "TIMEOUT" -or $out -eq "ERROR") { return $null }
 
@@ -512,7 +630,8 @@ function Get-PrivilegeBridgeStatus([string]$serial) {
 
     $shizukuRunning = ($out -match '(?m)^SHIZUKU_RUN=\S+')
     $porterRunning  = ($out -match '(?m)^PORTER_RUN=\S+')
-    # Porter zachowuje zgodność z protokołem Shizuku — jeśli działa serwer, a nie ma Shizuku, to działa Porter
+
+    # Porter używa protokołu Shizuku (często też jako shizuku_server)
     if (-not $porterRunning -and $porterPkg -and -not $shizukuInstalled -and $shizukuRunning) {
         $porterRunning = $true
         $shizukuRunning = $false
@@ -539,63 +658,179 @@ function Update-BridgeMenuStatus($st) {
     if ($itemBridgeStatus) { $itemBridgeStatus.Text = $script:BridgeStatusText }
 }
 
-function Start-ShizukuServer([string]$serial, [bool]$silent = $false) {
+function Find-BridgeStartCommand([string]$serial, [string]$pkgName, [string[]]$preferredBins) {
+    if (-not $serial -or -not $pkgName) { return $null }
+    $pathOut = Invoke-Adb "-s `"$serial`" shell pm path $pkgName" 5000
+    if (-not $pathOut -or $pathOut -eq "TIMEOUT" -or $pathOut -eq "ERROR") { return $null }
+
+    $apkPath = $null
+    foreach ($ln in ($pathOut -split "`r?`n")) {
+        $t = $ln.Trim()
+        if ($t -match '^package:(.+/base\.apk)$') { $apkPath = $matches[1].Trim(); break }
+    }
+    if (-not $apkPath) {
+        foreach ($ln in ($pathOut -split "`r?`n")) {
+            $t = $ln.Trim()
+            if ($t -match '^package:(.+\.apk)$') { $apkPath = $matches[1].Trim(); break }
+        }
+    }
+    if (-not $apkPath) { return $null }
+
+    $idx = $apkPath.LastIndexOf('/')
+    if ($idx -le 0) { return $null }
+    $appDir = $apkPath.Substring(0, $idx)
+
+    # Bezpośrednie sprawdzenie znanych ścieżek (niezawodne na Android 10 bez roota, bez użycia find)
+    $abiList = @("arm64", "arm", "x86_64", "x86")
+    $checks = New-Object System.Collections.Generic.List[string]
+    foreach ($abi in $abiList) {
+        foreach ($bin in $preferredBins) {
+            $checks.Add("if [ -x $appDir/lib/$abi/$bin ]; then echo FOUND:$appDir/lib/$abi/$bin; exit 0; fi")
+        }
+    }
+    $checks.Add('for d in ' + "$appDir/lib/arm64 $appDir/lib/arm $appDir/lib/x86_64 $appDir/lib/x86" + '; do for f in $d/lib*porter*.so $d/lib*shizuku*.so $d/lib*starter*.so; do if [ -x $f ]; then echo FOUND:$f; exit 0; fi; done; done')
+    $checks.Add("for s in /storage/emulated/0/Android/data/$pkgName/start.sh /storage/emulated/0/Android/data/$pkgName/files/start.sh /sdcard/Android/data/$pkgName/start.sh; do if [ -f `$s ]; then echo FOUND_SH:`$s; exit 0; fi; done")
+
+    $probeCmd = ($checks -join "; ")
+    $res = Invoke-Adb "-s `"$serial`" shell `"$probeCmd`"" 5000
+    if ($res -match '(?m)^FOUND:(\S+)') {
+        return "adb shell $($matches[1].Trim())"
+    }
+    if ($res -match '(?m)^FOUND_SH:(\S+)') {
+        return "adb shell sh $($matches[1].Trim())"
+    }
+    return $null
+}
+
+function Edit-BridgeCommand([string]$kind) {
+    $isPorter = ($kind -eq "Porter")
+    $current = if ($isPorter) { $script:PorterCommand } else { $script:ShizukuCommand }
+
+    # Podpowiedz wykrytą komendę, jeśli pole jest puste i telefon jest podłączony
+    if (-not $current -and $script:ActiveSerial) {
+        if ($isPorter) {
+            $st0 = Get-PrivilegeBridgeStatus $script:ActiveSerial
+            if ($st0 -and $st0.PorterPackage) {
+                $detected = Find-BridgeStartCommand $script:ActiveSerial $st0.PorterPackage @("libporter.so", "libshizuku.so", "libstarter.so")
+                if ($detected) { $current = $detected }
+            }
+        } else {
+            $detected = Find-BridgeStartCommand $script:ActiveSerial "moe.shizuku.privileged.api" @("libshizuku.so", "libstarter.so")
+            if ($detected) { $current = $detected }
+        }
+    }
+
+    $hint = if ($isPorter) {
+        "Wklej dokładną komendę z aplikacji Porter (Start by connecting to a computer -> View command).`r`nSkrypt zapamięta ją na stałe i sam dopasuje ścieżkę adb.exe. Zostaw puste, aby włączyć auto-wykrywanie."
+    } else {
+        "Wklej dokładną komendę startową z aplikacji Shizuku (np. adb shell /data/app/.../libshizuku.so).`r`nSkrypt zapamięta ją na stałe i sam dopasuje ścieżkę adb.exe. Zostaw puste, aby włączyć auto-wykrywanie."
+    }
+
+    $entered = Show-CommandInputDialog "Komenda startowa: $kind" $hint $current
+    if ($null -eq $entered) { return $false }
+
+    if ($isPorter) { $script:PorterCommand = $entered } else { $script:ShizukuCommand = $entered }
+    Save-MonitorConfig
+
+    if ($entered) {
+        Show-Balloon "$kind - Zapisano komendę" "Zapamiętano własną komendę startową dla $kind." ([System.Windows.Forms.ToolTipIcon]::Info)
+    } else {
+        Show-Balloon "$kind - Auto-wykrywanie" "Wyczyszczono własną komendę. Skrypt będzie wykrywał ścieżkę $kind automatycznie." ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+    return $true
+}
+
+function Start-BridgeService([string]$kind, [string]$serial, [bool]$silent = $false) {
     if (-not $serial) {
-        if (-not $silent) { Show-Balloon "Shizuku" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+        if (-not $silent) { Show-Balloon $kind "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
         return $false
     }
-    $sh = 'if [ -f /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh ]; then sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh; elif [ -f /sdcard/Android/data/moe.shizuku.privileged.api/start.sh ]; then sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh; else APK=$(pm path moe.shizuku.privileged.api 2>/dev/null | head -n 1 | cut -d: -f2); if [ x$APK != x ]; then DIR=$(dirname $APK); BIN=$(find $DIR/lib -name libshizuku.so 2>/dev/null | head -n 1); if [ x$BIN != x ]; then $BIN; else echo NO_BIN; fi; else echo NOT_INSTALLED; fi; fi'
-    $res = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 8000 $true
-    if ($res -match 'NOT_INSTALLED') {
-        if (-not $silent) { Show-Balloon "Shizuku" "Aplikacja Shizuku nie jest zainstalowana na tym telefonie." ([System.Windows.Forms.ToolTipIcon]::Warning) }
+
+    $isPorter = ($kind -eq "Porter")
+    $st0 = Get-PrivilegeBridgeStatus $serial
+    $pkg = if ($isPorter) {
+        if ($st0 -and $st0.PorterPackage) { $st0.PorterPackage } else { $null }
+    } else {
+        if ($st0 -and $st0.ShizukuInstalled) { "moe.shizuku.privileged.api" } else { $null }
+    }
+
+    $savedCmd = if ($isPorter) { $script:PorterCommand } else { $script:ShizukuCommand }
+    $bins = if ($isPorter) { @("libporter.so", "libshizuku.so", "libstarter.so") } else { @("libshizuku.so", "libstarter.so") }
+
+    if (-not $pkg -and -not $savedCmd) {
+        if (-not $silent) { Show-Balloon $kind "Aplikacja $kind nie jest zainstalowana na tym telefonie." ([System.Windows.Forms.ToolTipIcon]::Warning) }
         return $false
     }
-    Start-Sleep -Milliseconds 1200
+
+    $cmdToRun = $savedCmd
+    $usedSaved = [bool]$savedCmd
+
+    if (-not $cmdToRun -and $pkg) {
+        $cmdToRun = Find-BridgeStartCommand $serial $pkg $bins
+    }
+
+    # Jeśli nadal brak komendy, zapytaj użytkownika i zapamiętaj
+    if (-not $cmdToRun) {
+        if (-not $silent) {
+            $edited = Edit-BridgeCommand $kind
+            if ($edited) {
+                $cmdToRun = if ($isPorter) { $script:PorterCommand } else { $script:ShizukuCommand }
+                $usedSaved = [bool]$cmdToRun
+            }
+        }
+        if (-not $cmdToRun) {
+            if (-not $silent) {
+                Show-Balloon "$kind - Brak komendy" "Nie znaleziono automatycznie komendy startowej. Wklej ją w menu: Shizuku / Porter -> Wklej komendę $kind." ([System.Windows.Forms.ToolTipIcon]::Warning)
+            }
+            return $false
+        }
+    }
+
+    $adbArgs = Normalize-AdbCommandArgs $cmdToRun
+    $res = Invoke-Adb "-s `"$serial`" $adbArgs" 12000 $true
+
+    # Jeśli zapisana komenda ma nieaktualny hash folderu po aktualizacji aplikacji -> spróbuj auto-odświeżenia
+    if ($usedSaved -and $pkg -and ($res -match 'No such file|not found|inaccessible')) {
+        $freshCmd = Find-BridgeStartCommand $serial $pkg $bins
+        if ($freshCmd -and $freshCmd -ne $cmdToRun) {
+            if ($isPorter) { $script:PorterCommand = $freshCmd } else { $script:ShizukuCommand = $freshCmd }
+            Save-MonitorConfig
+            $adbArgs = Normalize-AdbCommandArgs $freshCmd
+            $res = Invoke-Adb "-s `"$serial`" $adbArgs" 12000 $true
+        }
+    }
+
+    Start-Sleep -Milliseconds 1300
     $st = Get-PrivilegeBridgeStatus $serial
     Update-BridgeMenuStatus $st
-    if ($st -and $st.ShizukuRunning) {
-        if (-not $silent) { Show-Balloon "Shizuku uruchomiony!" "Usługa Shizuku działa poprawnie przez ADB." ([System.Windows.Forms.ToolTipIcon]::Info) }
+
+    $ok = if ($isPorter) {
+        ($st -and ($st.PorterRunning -or $st.ShizukuRunning))
+    } else {
+        ($st -and $st.ShizukuRunning)
+    }
+
+    if ($ok) {
+        if (-not $silent) {
+            Show-Balloon "$kind uruchomiony!" "Usługa $kind działa poprawnie przez ADB." ([System.Windows.Forms.ToolTipIcon]::Info)
+        }
         return $true
     }
+
     if (-not $silent) {
-        Show-Balloon "Shizuku - Uwaga" "Wysłano polecenie startu, ale proces nie zgłosił się. Otwórz raz aplikację Shizuku na telefonie i spróbuj ponownie." ([System.Windows.Forms.ToolTipIcon]::Warning)
+        $shortErr = if ($res) { ($res -replace '\s+', ' ').Trim() } else { "Brak odpowiedzi z ADB" }
+        if ($shortErr.Length -gt 140) { $shortErr = $shortErr.Substring(0, 140) + "..." }
+        Show-Balloon "$kind - Nie wykryto usługi" "Wykonano komendę, ale proces nie zgłosił się. Odpowiedź: $shortErr" ([System.Windows.Forms.ToolTipIcon]::Warning)
     }
     return $false
 }
 
-function Start-PorterServer([string]$serial, [bool]$silent = $false) {
-    if (-not $serial) {
-        if (-not $silent) { Show-Balloon "Porter" "Brak podłączonego telefonu przez ADB." ([System.Windows.Forms.ToolTipIcon]::Warning) }
-        return $false
-    }
-    $st0 = Get-PrivilegeBridgeStatus $serial
-    $pkg = if ($st0 -and $st0.PorterPackage) { $st0.PorterPackage } else { "eu.darken.porter" }
-    if (-not ($st0 -and $st0.PorterPackage)) {
-        if (-not $silent) { Show-Balloon "Porter (d4rken)" "Aplikacja Porter ($pkg) nie jest zainstalowana na tym telefonie." ([System.Windows.Forms.ToolTipIcon]::Warning) }
-        return $false
-    }
+function Start-ShizukuServer([string]$serial, [bool]$silent = $false) {
+    return (Start-BridgeService "Shizuku" $serial $silent)
+}
 
-    $sh = "PKG=$pkg; if [ -f /storage/emulated/0/Android/data/`$PKG/start.sh ]; then sh /storage/emulated/0/Android/data/`$PKG/start.sh; elif [ -f /storage/emulated/0/Android/data/`$PKG/files/start.sh ]; then sh /storage/emulated/0/Android/data/`$PKG/files/start.sh; elif [ -f /sdcard/Android/data/`$PKG/start.sh ]; then sh /sdcard/Android/data/`$PKG/start.sh; else APK=`$(pm path `$PKG 2>/dev/null | head -n 1 | cut -d: -f2); if [ x`$APK != x ]; then DIR=`$(dirname `$APK); BIN=`$(find `$DIR/lib -name 'libporter*.so' -o -name 'libshizuku*.so' 2>/dev/null | head -n 1); if [ x`$BIN != x ]; then `$BIN; else echo NEED_APP_OPEN; fi; else echo NEED_APP_OPEN; fi; fi"
-    $res = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 8000 $true
-    if ($res -match 'NEED_APP_OPEN') {
-        Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
-        if (-not $silent) {
-            Show-Balloon "Porter uruchomiony na telefonie" "Otwarto aplikację Porter — kliknij Start lub połącz przez Debugowanie bezprzewodowe / ADB." ([System.Windows.Forms.ToolTipIcon]::Info)
-        }
-        return $false
-    }
-    Start-Sleep -Milliseconds 1200
-    $st = Get-PrivilegeBridgeStatus $serial
-    Update-BridgeMenuStatus $st
-    if ($st -and ($st.PorterRunning -or $st.ShizukuRunning)) {
-        if (-not $silent) { Show-Balloon "Porter uruchomiony!" "Usługa Porter ($pkg) działa poprawnie przez ADB." ([System.Windows.Forms.ToolTipIcon]::Info) }
-        return $true
-    }
-    Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
-    if (-not $silent) {
-        Show-Balloon "Porter - Sprawdź ekran telefonu" "Wysłano start i otwarto aplikację Porter na telefonie, aby dokończyć aktywację." ([System.Windows.Forms.ToolTipIcon]::Info)
-    }
-    return $false
+function Start-PorterServer([string]$serial, [bool]$silent = $false) {
+    return (Start-BridgeService "Porter" $serial $silent)
 }
 
 function Invoke-CheckAndReconnectBridge([bool]$autoMode = $false) {
@@ -609,10 +844,10 @@ function Invoke-CheckAndReconnectBridge([bool]$autoMode = $false) {
     if ($null -eq $st) { return }
 
     $restarted = @()
-    if ($st.PorterPackage -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
+    if (($st.PorterPackage -or $script:PorterCommand) -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
         if (Start-PorterServer $serial $true) { $restarted += "Porter" }
     }
-    if ($st.ShizukuInstalled -and -not $st.ShizukuRunning -and -not ($restarted -contains "Porter")) {
+    if (($st.ShizukuInstalled -or $script:ShizukuCommand) -and -not $st.ShizukuRunning -and -not ($restarted -contains "Porter")) {
         if (Start-ShizukuServer $serial $true) { $restarted += "Shizuku" }
     }
 
@@ -643,13 +878,12 @@ function Start-SdMaidSeWithBridge {
 
     $pkg = $st.SdMaidPackage
     $bridgeInfo = ""
-    if ($st.PorterPackage -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
+    if (($st.PorterPackage -or $script:PorterCommand) -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
         if (Start-PorterServer $serial $true) { $bridgeInfo = "Uruchomiono Porter. " }
-    } elseif ($st.ShizukuInstalled -and -not $st.ShizukuRunning -and -not $st.PorterRunning) {
+    } elseif (($st.ShizukuInstalled -or $script:ShizukuCommand) -and -not $st.ShizukuRunning -and -not $st.PorterRunning) {
         if (Start-ShizukuServer $serial $true) { $bridgeInfo = "Uruchomiono Shizuku. " }
     }
 
-    # Nadanie przydatnych uprawnień ADB (statystyki użycia + dostęp do pamięci) — bezpieczne, pomija jeśli zbędne
     Invoke-Adb "-s `"$serial`" shell `"appops set $pkg GET_USAGE_STATS allow; appops set $pkg MANAGE_EXTERNAL_STORAGE allow`"" 4000 | Out-Null
     Invoke-Adb "-s `"$serial`" shell monkey -p $pkg -c android.intent.category.LAUNCHER 1" 4000 | Out-Null
 
@@ -715,14 +949,14 @@ $itemRebDown    = $menuReboot.DropDownItems.Add("Tryb Download (Odin - Samsung)"
 $menuTools.DropDownItems.Add($menuReboot) | Out-Null
 $menu.Items.Add($menuTools) | Out-Null
 
-# Sekcja Bateria i ładowanie (W, A, czas do końca, limit 80% i odcięcie)
+# Sekcja Bateria i ładowanie
 $menuBattery        = New-Object System.Windows.Forms.ToolStripMenuItem("Bateria i ładowanie")
 $itemBatSummary     = $menuBattery.DropDownItems.Add("Bateria: brak danych")
 $itemBatSummary.Enabled = $false
 $itemBatRefresh     = $menuBattery.DropDownItems.Add("Odśwież moc (W / A) i czas teraz")
 $menuBattery.DropDownItems.Add("-") | Out-Null
 
-$menuChargeLimit    = New-Object System.Windows.Forms.ToolStripMenuItem("Limit ładowania (powiadomienie / odcięcie)")
+$menuChargeLimit    = New-Object System.Windows.Forms.ToolStripMenuItem("Limit ładowania (alarm / odcięcie)")
 $script:LimitMenuItems = @{}
 foreach ($limVal in @(0, 75, 80, 85, 90, 95)) {
     $lbl = if ($limVal -eq 0) { "Wyłączony" } elseif ($limVal -eq 80) { "80% (zalecany)" } else { "$limVal%" }
@@ -734,12 +968,20 @@ foreach ($limVal in @(0, 75, 80, 85, 90, 95)) {
 }
 $menuBattery.DropDownItems.Add($menuChargeLimit) | Out-Null
 
-$itemBatCutoffToggle = New-Object System.Windows.Forms.ToolStripMenuItem("Odcinaj ładowanie sprzętowo przy limicie (root)")
+$itemBatPopupToggle = New-Object System.Windows.Forms.ToolStripMenuItem("Pokaż okno alarmu przy limicie (zalecane bez roota)")
+$itemBatPopupToggle.CheckOnClick = $true
+$itemBatPopupToggle.Checked = $script:ChargeLimitPopup
+$menuBattery.DropDownItems.Add($itemBatPopupToggle) | Out-Null
+
+$itemBatHook        = $menuBattery.DropDownItems.Add("Komenda PC przy limicie (np. gniazdko Wi-Fi / uhubctl)...")
+$menuBattery.DropDownItems.Add("-") | Out-Null
+
+$itemBatCutoffToggle = New-Object System.Windows.Forms.ToolStripMenuItem("Odcinaj ładowanie sprzętowo w telefonie (tylko root)")
 $itemBatCutoffToggle.CheckOnClick = $true
 $itemBatCutoffToggle.Checked = $script:AutoChargeCutoff
 $menuBattery.DropDownItems.Add($itemBatCutoffToggle) | Out-Null
 
-$itemBatResume      = $menuBattery.DropDownItems.Add("Wznów ładowanie teraz (cofnij odcięcie)")
+$itemBatResume      = $menuBattery.DropDownItems.Add("Wznów ładowanie teraz (cofnij odcięcie - root)")
 $menu.Items.Add($menuBattery) | Out-Null
 
 # Sekcja Shizuku / Porter / SD Maid SE
@@ -751,6 +993,9 @@ $itemBridgeCheck    = $menuBridge.DropDownItems.Add("Sprawdź status i połącz 
 $itemStartShizuku   = $menuBridge.DropDownItems.Add("Uruchom / Połącz ponownie Shizuku")
 $itemStartPorter    = $menuBridge.DropDownItems.Add("Uruchom / Połącz ponownie Porter (d4rken)")
 $itemRunSdMaid      = $menuBridge.DropDownItems.Add("Przygotuj i uruchom SD Maid SE")
+$menuBridge.DropDownItems.Add("-") | Out-Null
+$itemEditShizukuCmd = $menuBridge.DropDownItems.Add("Wklej / zmień komendę startową Shizuku...")
+$itemEditPorterCmd  = $menuBridge.DropDownItems.Add("Wklej / zmień komendę startową Porter...")
 $menuBridge.DropDownItems.Add("-") | Out-Null
 $itemBridgeAuto     = New-Object System.Windows.Forms.ToolStripMenuItem("Auto-uruchamianie Shizuku/Porter po podłączeniu")
 $itemBridgeAuto.CheckOnClick = $true
@@ -1142,7 +1387,6 @@ function Toggle-LiveLogcat {
         $errFile   = Join-Path $env:TEMP "adb_monitor_logcat_${stamp}.err"
 
         $header = Get-DeviceLogHeader $serial "Logcat na żywo (nagranie błędu)"
-        # Czyścimy stary bufor, żeby nagranie zawierało wyłącznie odtworzony problem
         Invoke-Adb "-s `"$serial`" logcat -c" 4000 | Out-Null
 
         $argStr = "-s `"$serial`" logcat -v threadtime"
@@ -1399,7 +1643,6 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
     $script:ActiveSerial = if ($usbSerial) { $usbSerial } else { $wifiSerial }
     $script:ActiveModel = $model
 
-    # Jeśli ADB nic nie widzi, sprawdzamy co 6s czy Windows widzi smartfon Android na USB (ignorując pendrive'y)
     if ($state -eq "none") {
         $script:UsbCheckCounter++
         if ($forceBalloon -or $script:LastState -eq "usb_no_adb" -or ($script:UsbCheckCounter % 2 -eq 1)) {
@@ -1416,7 +1659,6 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
         $script:UsbPhoneName = $null
     }
 
-    # Odświeżanie telemetrii baterii (co 15s podczas ładowania lub co 30s bez ładowania)
     if ($state -eq "device") {
         $batInterval = if ($script:BatteryIsCharging) { 15 } else { 30 }
         $needBat = ($script:LastState -ne "device") -or $forceBalloon -or (((Get-Date) - $script:LastBatteryCheck).TotalSeconds -ge $batInterval)
@@ -1562,14 +1804,32 @@ foreach ($limKey in @($script:LimitMenuItems.Keys)) {
     })
 }
 
+$itemBatPopupToggle.Add_Click({
+    $script:ChargeLimitPopup = $itemBatPopupToggle.Checked
+    Save-MonitorConfig
+    $msg = if ($script:ChargeLimitPopup) { "Po osiągnięciu limitu pojawi się wyraźne okno alarmu z dźwiękiem." } else { "Wyłączono okno alarmu — pojawi się tylko dymek w zasobniku." }
+    Show-Balloon "Alarm ładowania" $msg ([System.Windows.Forms.ToolTipIcon]::Info)
+})
+
+$itemBatHook.Add_Click({
+    $hint = "Opcjonalnie: wpisz komendę Windows (CMD), która ma się wykonać po osiągnięciu limitu baterii`r`n(np. wyłączenie gniazdka Wi-Fi przez curl lub odcięcie portu USB w hubie z PPPS przez uhubctl). Zostaw puste, aby wyłączyć."
+    $val = Show-CommandInputDialog "Komenda PC przy limicie baterii" $hint $script:ChargeCutoffHook
+    if ($null -ne $val) {
+        $script:ChargeCutoffHook = $val
+        Save-MonitorConfig
+        $msg = if ($val) { "Zapisano komendę PC uruchamianą przy limicie ładowania." } else { "Wyłączono dodatkową komendę PC przy limicie." }
+        Show-Balloon "Limit ładowania" $msg ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+})
+
 $itemBatCutoffToggle.Add_Click({
     $script:AutoChargeCutoff = $itemBatCutoffToggle.Checked
     $script:ChargeLimitNotified = $false
     Save-MonitorConfig
     if ($script:AutoChargeCutoff) {
-        Show-Balloon "Odcięcie ładowania (root)" "Włączono próbę fizycznego odcięcia ładowania po osiągnięciu $($script:ChargeLimit)% (wymaga root; bez roota pojawi się powiadomienie)." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Odcięcie ładowania (tylko root)" "Włączono próbę odcięcia w telefonie (działa wyłącznie z rootem; bez roota zadziała alarm)." ([System.Windows.Forms.ToolTipIcon]::Info)
     } else {
-        Show-Balloon "Odcięcie ładowania" "Wyłączono odcięcie sprzętowe — przy limicie wyświetli się tylko powiadomienie." ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-Balloon "Odcięcie ładowania" "Wyłączono odcięcie w telefonie — przy limicie zadziała alarm." ([System.Windows.Forms.ToolTipIcon]::Info)
     }
 })
 
@@ -1592,6 +1852,8 @@ $itemBridgeCheck.Add_Click({ Invoke-CheckAndReconnectBridge $false })
 $itemStartShizuku.Add_Click({ Start-ShizukuServer $script:ActiveSerial $false | Out-Null })
 $itemStartPorter.Add_Click({ Start-PorterServer $script:ActiveSerial $false | Out-Null })
 $itemRunSdMaid.Add_Click({ Start-SdMaidSeWithBridge })
+$itemEditShizukuCmd.Add_Click({ Edit-BridgeCommand "Shizuku" | Out-Null })
+$itemEditPorterCmd.Add_Click({ Edit-BridgeCommand "Porter" | Out-Null })
 $itemBridgeAuto.Add_Click({
     $script:AutoReconnectBridge = $itemBridgeAuto.Checked
     Save-MonitorConfig
