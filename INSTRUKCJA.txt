@@ -147,7 +147,7 @@ Odinstalowanie:
     * Jednym kliknięciem otwiera w Eksploratorze Windows pamięć
       wewnętrzną telefonu, kartę SD lub folder zdjęć aparatu (MTP).
 
-  [Szybkie akcje (PC <-> Telefon)]  (NOWOŚĆ w v2.6)
+  [Szybkie akcje (PC <-> Telefon)]
     * Otwórz link ze schowka PC na telefonie
       Otwiera skopiowany na PC adres URL (http/https/www) w przeglądarce
       na telefonie.
@@ -164,7 +164,7 @@ Odinstalowanie:
   [ADB po Wi-Fi]
     * Połącz przez Wi-Fi (z kabla USB)
       Wykrywa IP telefonu, przełącza ADB na port 5555 i łączy bezprzewodowo.
-    * Paruj bez kabla — Android 11+ (adb pair)...  (NOWOŚĆ w v2.6)
+    * Paruj bez kabla — Android 11+ (adb pair)...
       Okno do parowania bez kabla USB (adres IP:port parowania,
       6-cyfrowy kod oraz opcjonalny IP:port do natychmiastowego połączenia).
     * Rozłącz wszystkie połączenia Wi-Fi.
@@ -184,12 +184,12 @@ Odinstalowanie:
     * Otwórz konsolę ADB (CMD)      : wiersz poleceń w folderze adb.
     * Zrób zrzut ekranu             : zapisuje PNG na Pulpicie + schowek.
     * Zainstaluj plik APK...        : instaluje plik .apk (adb install -r).
-    * Pokaż ekran telefonu (scrcpy) — 4 profile  (NOWOŚĆ w v2.6):
+    * Pokaż ekran telefonu (scrcpy) — 4 profile:
         1. Standardowy
         2. Z wyłączonym ekranem telefonu (--turn-screen-off --stay-awake)
         3. Tryb oszczędny po Wi-Fi (1024px / 2M / 30fps)
         4. Nagrywaj ekran przez scrcpy (MP4 na Pulpit, bez limitu 3 min)
-    * Zarządzanie aplikacjami (bez roota)  (NOWOŚĆ w v2.6):
+    * Zarządzanie aplikacjami (bez roota):
         1. Menedżer aplikacji (Debloat / Eksport APK / Force-Stop)...
            Okno z wyszukiwarką i 5 filtrami (Użytkownika, Systemowe,
            Wyłączone, Wszystkie, Odinstalowane dla użytkownika).
@@ -246,7 +246,7 @@ Odinstalowanie:
     * Język / Language         : przełączanie Polski (PL) <-> English (EN)
                                  natychmiast, bez restartu programu.
     * Uruchamiaj z Windows     : włącza/wyłącza Autostart jednym klikiem.
-    * Sprawdź aktualizacje (GitHub)... / Ustaw repozytorium GitHub...
+    * Sprawdź aktualizacje (GitHub)... / Ustaw repozytorium GitHub...  (NOWOŚĆ w v2.6)
       Sprawdza najnowsze wydania w https://github.com/odyn1982/ADB-MONITOR
       i potrafi AUTOMATYCZNIE pobrać paczkę ZIP, podmienić pliki programu
       (z zachowaniem ustawień i platform-tools) oraz zrestartować aplikację!

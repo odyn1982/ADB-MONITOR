@@ -507,7 +507,22 @@ $btnInstall.Add_Click({
 
                 Set-Step (L "StatusExtractAdb") 75
                 $ptTarget = Join-Path $installDir "platform-tools"
-                if (Test-Path $ptTarget) { Remove-Item $ptTarget -Recurse -Force -ErrorAction SilentlyContinue }
+                if (Test-Path $ptTarget) {
+                    $oldPtAdb = Join-Path $ptTarget "adb.exe"
+                    if (Test-Path $oldPtAdb) {
+                        try { Start-Process -FilePath $oldPtAdb -ArgumentList "kill-server" -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue } catch {}
+                    }
+                    try {
+                        $adbProcs = Get-CimInstance Win32_Process -Filter "Name = 'adb.exe'" -ErrorAction SilentlyContinue
+                        foreach ($ap in $adbProcs) {
+                            if ($ap.ExecutablePath -and $ap.ExecutablePath -like "$ptTarget*") {
+                                try { Stop-Process -Id $ap.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+                            }
+                        }
+                    } catch {}
+                    Start-Sleep -Milliseconds 400
+                    Remove-Item $ptTarget -Recurse -Force -ErrorAction SilentlyContinue
+                }
                 Expand-Archive -Path $zipTmp -DestinationPath $installDir -Force
                 Remove-Item $zipTmp -Force -ErrorAction SilentlyContinue
 

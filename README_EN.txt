@@ -142,7 +142,7 @@ Uninstall:
     * One-click Windows Explorer access to Internal Storage, SD Card,
       or Camera photos over MTP.
 
-  [Quick Actions (PC <-> Phone)]  (NEW in v2.6)
+  [Quick Actions (PC <-> Phone)]
     * Open URL from PC clipboard on phone
       Opens a copied URL (http/https/www) in your phone's browser.
     * Type text from PC clipboard into phone field
@@ -158,7 +158,7 @@ Uninstall:
   [ADB over Wi-Fi]
     * Connect via Wi-Fi (from USB cable)
       Detects phone IP, runs "adb tcpip 5555", and connects wirelessly.
-    * Pair wirelessly — Android 11+ (adb pair)...  (NEW in v2.6)
+    * Pair wirelessly — Android 11+ (adb pair)...
       GUI dialog for cable-free Wireless Debugging pairing (pairing
       IP:port, 6-digit code, and optional connect IP:port).
     * Disconnect all Wi-Fi connections.
@@ -178,12 +178,12 @@ Uninstall:
     * Open ADB Console (CMD)       : opens Command Prompt in adb folder.
     * Take Screenshot              : saves PNG to Desktop + Clipboard.
     * Install APK file...          : installs .apk via "adb install -r".
-    * Mirror Phone Screen (scrcpy) — 4 profiles  (NEW in v2.6):
+    * Mirror Phone Screen (scrcpy) — 4 profiles:
         1. Standard
         2. Turn phone screen off (--turn-screen-off --stay-awake)
         3. Wi-Fi Low-Bandwidth (1024px / 2M / 30fps)
         4. Record screen via scrcpy (MP4 on Desktop, no 3-min limit)
-    * App Management (no root)  (NEW in v2.6):
+    * App Management (no root):
         1. App Manager (Debloat / Export APK / Force-Stop)...
            GUI with live search and 5 filters (User, System, Disabled,
            All Installed, Uninstalled for user 0). Supports:
@@ -240,7 +240,7 @@ Uninstall:
     * Language / Język         : switch English (EN) <-> Polski (PL)
                                  instantly without restarting.
     * Run at Windows startup   : one-click Autostart toggle.
-    * Check for updates (GitHub)... / Set GitHub repository...
+    * Check for updates (GitHub)... / Set GitHub repository...  (NEW in v2.6)
       Queries https://github.com/odyn1982/ADB-MONITOR for newer releases
       and can AUTOMATICALLY download the release ZIP, update program files
       (preserving your settings & platform-tools), and relaunch the app!
