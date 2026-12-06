@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.6.1 (PL / EN) - COMPLETE USER MANUAL (EN)
+  ADB MONITOR v2.7.0 (PL / EN) - COMPLETE USER MANUAL (EN)
 ====================================================================
 
 1. WHAT IS ADB MONITOR?
@@ -20,7 +20,7 @@ drives, external SSDs/HDDs, card readers, USB hubs, mice, and keyboards
 
 2. PACKAGE CONTENTS & REQUIRED TOOLS
 --------------------------------------------------------------------
-A) Files included in ADB_Monitor_v2.6.1_Installer.zip:
+A) Files included in ADB_Monitor_v2.7.0_Installer.zip:
    - Install_ADB_Monitor.bat    [RECOMMENDED - GUI Installer]
      Bilingual Setup Wizard (EN / PL). Installs per-user (no admin
      rights required), can auto-download official Google adb.exe,
@@ -44,6 +44,7 @@ A) Files included in ADB_Monitor_v2.6.1_Installer.zip:
      The installer automatically selects and copies only needed files!
    - README_EN.txt              - This manual (English).
    - INSTRUKCJA.txt             - Polish manual (Polski).
+   - CHANGELOG.md               - Change history.
 
 B) External Windows tools:
    1. Android Platform-Tools (adb.exe) - [REQUIRED]
@@ -273,6 +274,66 @@ Uninstall:
       (preserving your settings & tools\ folder), and relaunch the app!
     * Change adb.exe / scrcpy.exe / ffmpeg.exe path
     * Open tools folder (tools\).
+
+
+6A. WHAT'S NEW IN v2.7
+--------------------------------------------------------------------
+  App installation
+    * Install APK... now accepts several files at once (split APK ->
+      adb install-multiple) and APKS / XAPK / APKM bundles (with OBB data)
+      and AAB (needs bundletool + Java, see tools\).
+    * With aapt2 (tools\aapt2\ or the Android SDK) a dialog shows name,
+      version, min SDK, ABIs, permissions and icon before installing.
+    * Quick actions -> Drop files window: drop packages (install) or any
+      files/folders (copy to Download).
+
+  Phone
+    * Tools -> Phone settings: animations 0.5x/1x/off, dark mode, stay awake
+      while charging, DPI and resolution (a change must be confirmed, the
+      default answer restores the previous value) and reset to defaults.
+    * Tools -> Port forwarding (adb forward / adb reverse).
+    * Reboot -> OTA update (adb sideload) from recovery.
+    * Battery -> Battery health: charge cycles, design and current capacity
+      (when the phone reports them; usually Android 14+ or root).
+    * Battery -> Smart plug at limit: Shelly (Gen1/Gen2+), Tasmota or Home
+      Assistant. Without root the app switches off the charger's plug at the
+      limit and can switch it on again 5% lower. The Home Assistant token is
+      encrypted with Windows DPAPI.
+    * Logs -> Notify about app crashes (logcat -b crash): notification with
+      the app name, details saved in the logs folder.
+
+  App Manager
+    * New buttons: Permissions (grant/revoke), Battery optimization (Doze
+      whitelist), App logcat (that process only).
+    * The Universal Android Debloater list (downloaded on demand) shows the
+      description and risk rating of the selected package.
+    * SAFETY: disabling, uninstalling and clearing data of critical packages
+      (e.g. systemui, settings, phone, package installer, permissions, network
+      stack) and of packages rated 'Unsafe' by UAD is BLOCKED. Risky packages
+      (launcher, keyboard, Google Play Services, Play Store, WebView, UAD
+      'Expert'/'Advanced') need an extra confirmation (default: No).
+
+  scrcpy and other tools
+    * scrcpy: video + audio recording (MKV), phone camera, app on a virtual
+      display (scrcpy 3.0+, Android 10+) and OTG mode (keyboard and mouse over
+      USB without ADB - the ADB server is stopped while OTG runs).
+    * gnirehtet: PC internet to the phone over USB (tools\gnirehtet\).
+    * Wi-Fi -> Find phones on the network (mDNS): phones with Wireless
+      debugging on, connect or pair with one click.
+    * Disconnect Wi-Fi also switches the phone back to USB mode (adb usb), so
+      port 5555 is not left open on the network.
+
+  Program
+    * Modern Windows 10/11 notifications (can be turned off in Settings; no
+      registry entries in Portable mode).
+    * Event-driven device detection (adb track-devices) - faster reaction and
+      less polling.
+    * Settings -> Save diagnostics: versions, paths, devices, settings (without
+      passwords and tokens) and the program's error log (adb_monitor_debug.log).
+    * GitHub update verifies the SHA-256 of the downloaded file. If the release
+      publishes none, the app asks (default: do not install). If the program is
+      digitally signed, it only accepts an update with the same signature.
+    * Screenshots go to the clipboard (this already worked before).
 
 
 7. TROUBLESHOOTING

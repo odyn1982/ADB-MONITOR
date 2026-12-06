@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# ADB Monitor v2.6.1 (PL / EN) - Full Edition
+# ADB Monitor v2.7.0 (PL / EN) - Full Edition
 # ============================================================
 param(
     [string]$Language = ""
@@ -19,7 +19,7 @@ if (-not $createdNew) {
     if (-not $gotMutex) { $mutex.Dispose(); exit }
 }
 
-$script:AppVersion          = "2.6.1"
+$script:AppVersion          = "2.7.0"
 $script:AdbConfigFile       = Join-Path $PSScriptRoot "adb_path.txt"
 $script:ScrcpyConfigFile    = Join-Path $PSScriptRoot "scrcpy_path.txt"
 $script:FfmpegConfigFile    = Join-Path $PSScriptRoot "ffmpeg_path.txt"
@@ -85,6 +85,57 @@ $script:IsUpdating          = $false
 $script:DeviceCaps          = $null
 $script:CapsSerial          = ""
 $script:IsPortable          = (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Start_ADB_Monitor.bat"))
+# v2.7
+$script:LocItems            = New-Object System.Collections.Generic.List[object]
+$script:AppDataDir          = $null
+$script:UseToasts           = $true
+$script:ToastAppId          = "ADBMonitor.Tray"
+$script:ToastAppIdInUse     = $null
+$script:ToastReady          = $null
+$script:ToastFailCount      = 0
+$script:Aapt2ConfigFile     = Join-Path $PSScriptRoot "aapt2_path.txt"
+$script:BundletoolConfigFile = Join-Path $PSScriptRoot "bundletool_path.txt"
+$script:GnirehtetConfigFile = Join-Path $PSScriptRoot "gnirehtet_path.txt"
+$script:Aapt2Path           = $null
+$script:BundletoolPath      = $null
+$script:JavaPath            = $null
+$script:GnirehtetPath       = $null
+$script:GnirehtetProcess    = $null
+$script:GnirehtetSerial     = $null
+$script:ScrcpyRecProcess    = $null
+$script:ScrcpyRecPath       = $null
+$script:ScrcpyVersion       = $null
+$script:ScrcpyVersionFor    = $null
+$script:OtgProcess          = $null
+$script:TrackerProc         = $null
+$script:TrackerOut          = $null
+$script:TrackerErr          = $null
+$script:TrackerLen          = -1
+$script:TrackerProven       = $false
+$script:TrackerLastStart    = [DateTime]::MinValue
+$script:CrashWatchEnabled   = $false
+$script:CrashProc           = $null
+$script:CrashOut            = $null
+$script:CrashErr            = $null
+$script:CrashOffset         = 0
+$script:CrashSerial         = $null
+$script:CrashStart          = [DateTime]::MinValue
+$script:CrashLastStart      = [DateTime]::MinValue
+$script:CrashLastData       = [DateTime]::MinValue
+$script:CrashBuffer         = ""
+$script:CrashLastByPkg      = @{}
+$script:DropForm            = $null
+$script:PendingDrop         = $null
+$script:MdnsPairAddress     = $null
+$script:UadList             = $null
+$script:UadListUrl          = "https://raw.githubusercontent.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/main/resources/assets/uad_lists.json"
+$script:PlugType            = "None"
+$script:PlugHost            = ""
+$script:PlugEntity          = ""
+$script:PlugTokenEnc        = ""
+$script:PlugAutoOn          = $true
+$script:PlugOffActive       = $false
+$script:PlugOffSerial       = $null
 
 # Default language from Windows UI culture (auto PL or EN)
 $uiTwoLetter = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName.ToUpper()
@@ -269,7 +320,7 @@ $script:Strings = @{
         ShotErrEmpty             = "Nie udało się pobrać obrazu z telefonu."
         ApkTitle                 = "Instalacja APK"
         ApkDialogTitle           = "Wybierz plik APK do zainstalowania na telefonie"
-        ApkDialogFilter          = "Pliki APK (*.apk)|*.apk|Wszystkie pliki (*.*)|*.*"
+        ApkDialogFilter          = "Pakiety Android (*.apk;*.apks;*.xapk;*.apkm;*.aab)|*.apk;*.apks;*.xapk;*.apkm;*.aab|Wszystkie pliki (*.*)|*.*"
         ApkInstalling            = "Instalowanie {0} na telefonie..."
         ApkDoneTitle             = "Instalacja zakończona!"
         ApkDoneBody              = "Pomyślnie zainstalowano: {0}"
@@ -533,6 +584,188 @@ $script:Strings = @{
         ConvErrMsg               = "Nie udało się przekonwertować pliku ({0})."
         MenuConvertVideoBusy     = "Konwertowanie wideo w toku (ffmpeg)..."
         ConvBusyBody             = "Konwersja wideo w tle już trwa. Poczekaj na powiadomienie o zakończeniu."
+        ApkContainerEmpty        = "Archiwum {0} nie zawiera plików APK."
+        ApkInfoTitle             = "Instalacja: {0}"
+        ApkInfoName              = "Nazwa: {0}"
+        ApkInfoPkg               = "Pakiet: {0}"
+        ApkInfoVer               = "Wersja: {0} (kod {1})"
+        ApkInfoSdk               = "Min. SDK: {0}   Docelowe SDK: {1}"
+        ApkInfoAbi               = "Architektury: {0}"
+        ApkInfoParts             = "Części (split APK): {0}"
+        ApkInfoTooNew            = "UWAGA: aplikacja wymaga SDK {0}, a telefon ma SDK {1} - instalacja najpewniej się nie uda."
+        ApkInfoPerms             = "Uprawnienia ({0}):"
+        ApkInfoInstall           = "Instaluj"
+        ApkObbFail               = "{0}: aplikacja zainstalowana, ale nie wszystkie pliki OBB zostały skopiowane."
+        BundletoolMissing        = "{0} wymaga narzędzia bundletool (plik .jar) oraz Javy.`r`nUmieść bundletool-all-*.jar w folderze tools\bundletool i zainstaluj Javę (JRE 11+) albo wskaż ścieżki w Ustawieniach."
+        DropTitle                = "Upuść pliki na telefon"
+        DropHint                 = "Przeciągnij tutaj pliki:`r`n- APK / APKS / XAPK / APKM / AAB - instalacja`r`n- inne pliki i foldery - kopiowanie do Download"
+        CrashTitle               = "Awaria aplikacji: {0}"
+        CrashBody                = "{0}: {1}`r`nSzczegóły zapisane w folderze logów."
+        AppLogTitle              = "Logcat aplikacji"
+        AppLogOldAndroid         = "Filtrowanie logcat po procesie (--pid) wymaga Androida 7.0+."
+        AppLogNotRunning         = "Aplikacja {0} nie jest uruchomiona. Uruchom ją na telefonie i spróbuj ponownie."
+        AppLogSaved              = "Zapisano logcat aplikacji: {0}"
+        AppMgrBtnPerms           = "Uprawnienia..."
+        AppMgrBtnDoze            = "Optymalizacja baterii"
+        AppMgrBtnAppLog          = "Logcat aplikacji"
+        AppMgrBtnUad             = "Pobierz listę UAD"
+        BatHealthTitle           = "Kondycja baterii"
+        BatHealthNA              = "brak danych"
+        BatHealthModel           = "Telefon"
+        BatHealthLevel           = "Poziom"
+        BatHealthStatus          = "Stan ładowania"
+        BatHealthState           = "Kondycja"
+        BatHealthTemp            = "Temperatura"
+        BatHealthVolt            = "Napięcie"
+        BatHealthTech            = "Technologia"
+        BatHealthCharge          = "Ładunek teraz"
+        BatHealthCycles          = "Cykle ładowania"
+        BatHealthFull            = "Pojemność pełna"
+        BatHealthDesign          = "Pojemność fabryczna"
+        BatHealthPct             = "Zużycie (pełna/fabr.)"
+        BatHealthNote            = "Dane pochodzą z dumpsys battery i sysfs. Cykle i pojemność podaje tylko część producentów (zwykle Android 14+ lub root)."
+        DiagTitle                = "Diagnostyka"
+        DiagSaved                = "Zapisano raport diagnostyczny: {0}. Hasła i tokeny zostały ukryte."
+        DozeTitle                = "Optymalizacja baterii (Doze)"
+        DozeSystem               = "{0} jest na systemowej białej liście - nie można tego zmienić."
+        DozeAskRemove            = "{0} jest wyłączona z optymalizacji baterii.`r`nPrzywrócić optymalizację (zalecane dla baterii)?"
+        DozeAskAdd               = "Wyłączyć optymalizację baterii dla {0}?`r`nAplikacja będzie mogła działać w tle (np. powiadomienia), kosztem baterii."
+        DozeDone                 = "Gotowe: {0}"
+        DozeFail                 = "Nie udało się: {0}"
+        GnirNoApk                = "Brak gnirehtet.apk obok gnirehtet.exe. Pobierz pełną paczkę gnirehtet (Rust) do tools\gnirehtet."
+        GnirStarted              = "Udostępnianie internetu z PC do telefonu (reverse tethering) włączone. Zatwierdź prośbę VPN na telefonie."
+        GnirStopped              = "Reverse tethering (gnirehtet) zatrzymany."
+        MdnsTitle                = "Telefony w sieci (mDNS)"
+        MdnsHint                 = "Urządzenia z włączonym debugowaniem bezprzewodowym (Android 11+) w tej samej sieci Wi-Fi. Pozycje 'parowanie' wymagają kodu z telefonu."
+        MdnsConnect              = "Połącz / sparuj"
+        MdnsTagPair              = "parowanie"
+        MdnsTagConnect           = "połączenie"
+        MdnsNone                 = "Nic nie znaleziono. Włącz 'Debugowanie bezprzewodowe' na telefonie i kliknij Odśwież."
+        MdnsConnected            = "Połączono z {0}"
+        MdnsConnectFail          = "Nie udało się połączyć z {0}:`r`n{1}"
+        MenuBatHealth            = "Kondycja baterii (cykle, pojemność)..."
+        MenuCrashWatch           = "Powiadamiaj o awariach aplikacji"
+        MenuDiag                 = "Zapisz diagnostykę..."
+        MenuDropWin              = "Okno 'upuść pliki'..."
+        MenuGnirehtet            = "Internet z PC przez USB (gnirehtet)"
+        MenuGnirehtetStop        = "Zatrzymaj gnirehtet"
+        MenuMdns                 = "Znajdź telefony w sieci (mDNS)..."
+        MenuPathAapt2            = "Ścieżka aapt2..."
+        MenuPathBundletool       = "Ścieżka bundletool (.jar)..."
+        MenuPathGnir             = "Ścieżka gnirehtet..."
+        MenuPhoneSet             = "Ustawienia telefonu"
+        MenuPortFwd              = "Przekierowanie portów (forward / reverse)..."
+        MenuPsAnim05             = "Animacje 0.5x (szybciej)"
+        MenuPsAnim1              = "Animacje 1x (domyślnie)"
+        MenuPsAnim0              = "Animacje wyłączone"
+        MenuPsDarkOn             = "Tryb ciemny: włącz"
+        MenuPsDarkOff            = "Tryb ciemny: wyłącz"
+        MenuPsStayOn             = "Nie wygaszaj ekranu podczas ładowania"
+        MenuPsStayOff            = "Wygaszaj ekran normalnie"
+        MenuPsDpi                = "Gęstość ekranu (DPI)..."
+        MenuPsRes                = "Rozdzielczość ekranu..."
+        MenuPsReset              = "Przywróć DPI i rozdzielczość"
+        MenuPlug                 = "Gniazdko smart przy limicie..."
+        MenuScrcpyAudioRec       = "Nagrywaj obraz + dźwięk (MKV)"
+        MenuScrcpyAudioRecStop   = "Zatrzymaj nagrywanie scrcpy"
+        MenuScrcpyCamera         = "Kamera telefonu jako podgląd"
+        MenuScrcpyNewDisp        = "Aplikacja na wirtualnym ekranie..."
+        MenuScrcpyOtg            = "Tryb OTG (klawiatura i mysz bez ADB)"
+        MenuSideload             = "Aktualizacja OTA (adb sideload)..."
+        MenuToasts               = "Nowoczesne powiadomienia Windows"
+        MenuUadUpdate            = "Pobierz/odśwież listę UAD (ocena ryzyka)"
+        NeedAndroid              = "Ta funkcja wymaga {0} lub nowszego."
+        OtgUsbOnly               = "Tryb OTG działa tylko przez kabel USB."
+        OtgConfirm               = "Tryb OTG przejmuje telefon na wyłączność: serwer ADB zostanie zatrzymany do zamknięcia okna scrcpy (nagrywanie, logcat i zadania w tle zostaną przerwane).`r`nKontynuować?"
+        OtgTray                  = "ADB Monitor: tryb OTG (ADB wstrzymane)"
+        OtgStarted               = "Tryb OTG uruchomiony. Zamknij okno scrcpy, aby wrócić do ADB."
+        OtgEnded                 = "Tryb OTG zakończony - ADB wznowione."
+        PermTitle                = "Uprawnienia aplikacji"
+        PermNone                 = "{0} nie ma uprawnień, które można zmieniać."
+        PermDialogTitle          = "Uprawnienia: {0}"
+        PermHint                 = "Zaznaczone = przyznane. Zmieniaj ostrożnie - odebranie uprawnienia może zatrzymać aplikację."
+        PermApply                = "Zastosuj"
+        PermPartial              = "Zmieniono: {0}. Błędy: {1}"
+        PermDone                 = "Zmieniono {0} uprawnień dla {1}."
+        PhoneSetTitle            = "Ustawienia telefonu"
+        PhoneSetDone             = "Ustawienie zmienione."
+        PhoneSetFail             = "Nie udało się zmienić ustawienia (telefon mógł odmówić)."
+        PhoneDpiTitle            = "Gęstość ekranu (DPI)"
+        PhoneDpiPrompt           = "Fabryczna: {0}, obecna: {1}. Podaj nową wartość (120-800):"
+        PhoneResTitle            = "Rozdzielczość ekranu"
+        PhoneResPrompt           = "Fabryczna: {0}, obecna: {1}. Podaj nową (np. 1080x2400):"
+        PhoneValueInvalid        = "Nieprawidłowa wartość."
+        PhoneKeepPrompt          = "Zachować nowe ustawienie ekranu?`r`nNie (domyślnie) = przywróć poprzednie."
+        PhoneReverted            = "Przywrócono poprzednie ustawienie ekranu."
+        PlugTitle                = "Gniazdko smart przy limicie ładowania"
+        PlugLblType              = "Typ gniazdka:"
+        PlugTypeNone             = "(wyłączone)"
+        PlugLblHost              = "Adres (IP / URL HA):"
+        PlugLblEntity            = "Encja HA (switch.xxx):"
+        PlugLblToken             = "Token HA:"
+        PlugTokenSaved           = "Token zapisany (zaszyfrowany DPAPI). Wpisz nowy, aby zmienić."
+        PlugTokenHint            = "Long-lived access token z profilu Home Assistant. Zapisywany zaszyfrowany (DPAPI)."
+        PlugAutoOn               = "Włącz gniazdko ponownie, gdy bateria spadnie 5% poniżej limitu"
+        PlugHelp                 = "Gdy telefon bez roota osiągnie limit, ADB Monitor wyłączy gniazdko z ładowarką. Shelly/Tasmota: adres IP w sieci lokalnej. Home Assistant: np. http://homeassistant.local:8123."
+        PlugTestOff              = "Test: wyłącz"
+        PlugTestOn               = "Test: włącz"
+        PlugTestResult           = "Wynik: {0}"
+        PlugSaved                = "Zapisano ustawienia gniazdka."
+        PlugBadConfig            = "Nieprawidłowy adres lub encja gniazdka."
+        PlugNoToken              = "Brak tokenu Home Assistant."
+        PlugOffBody              = "Bateria {0}% - gniazdko smart z ładowarką wyłączone."
+        PlugOnBody               = "Bateria {0}% (limit {1}%) - gniazdko smart włączone ponownie."
+        PlugNoteFail             = "`r`nNie udało się wyłączyć gniazdka smart (szczegóły w logu diagnostycznym)."
+        PortTitle                = "Przekierowanie portów"
+        PortTypeReverse          = "reverse: telefon -> PC"
+        PortTypeForward          = "forward: PC -> telefon"
+        PortLblPorts             = "Port PC / port telefonu:"
+        PortHint                 = "reverse pozwala aplikacji na telefonie łączyć się z localhost:PORT na PC (np. serwer deweloperski). forward odwrotnie."
+        PortBtnAdd               = "Dodaj"
+        PortBtnRemove            = "Usuń zaznaczone"
+        PortRowReverse           = "reverse  telefon {0}  ->  PC {1}"
+        PortRowForward           = "forward  PC {0}  ->  telefon {1}"
+        PortNone                 = "(brak przekierowań)"
+        PortInvalid              = "Podaj porty z zakresu 1-65535."
+        RiskCritical             = "pakiet krytyczny dla działania systemu (ryzyko bootloopa)"
+        RiskUadUnsafe            = "lista UAD: 'Unsafe' - usunięcie może zepsuć system"
+        RiskUadExpert            = "lista UAD: 'Expert' - tylko dla zaawansowanych"
+        RiskUadAdvanced          = "lista UAD: 'Advanced' - może wyłączyć ważne funkcje"
+        RiskImportant            = "ważny komponent systemu (telefon, SMS, Google Play, sieć)"
+        RiskBlockedMsg           = "Operacja '{1}' dla {0} została ZABLOKOWANA:`r`n{2}`r`n`r`nTo zabezpieczenie chroni przed bootloopem i utratą danych."
+        RiskWarnMsg              = "UWAGA - {0}:`r`n{2}`r`n`r`nCzy na pewno wykonać '{1}'?"
+        RiskTagBlocked           = "ZABLOKOWANY"
+        RiskTagWarn              = "RYZYKO"
+        ScrcpyTooOld             = "Ta funkcja wymaga scrcpy {0} lub nowszego (masz {1})."
+        ScrcpyAudioRecStarted    = "Nagrywanie obrazu i dźwięku: {0}. Zatrzymaj z menu scrcpy."
+        ScrcpyRecEmpty           = "Nagranie scrcpy jest puste lub nie powstało."
+        ScrcpyNewDispTitle       = "Wirtualny ekran scrcpy"
+        ScrcpyNewDispPrompt      = "Nazwa pakietu aplikacji do uruchomienia (puste = pusty ekran):"
+        SelectAapt2Title         = "Wskaż aapt2.exe"
+        SelectAapt2Filter        = "aapt2.exe|aapt2.exe|Programy (*.exe)|*.exe"
+        SelectBundletoolTitle    = "Wskaż bundletool (.jar)"
+        SelectBundletoolFilter   = "bundletool (*.jar)|*.jar"
+        SelectGnirTitle          = "Wskaż gnirehtet.exe"
+        SelectGnirFilter         = "gnirehtet.exe|gnirehtet.exe|Programy (*.exe)|*.exe"
+        SideloadTitle            = "Aktualizacja OTA (sideload)"
+        SideloadIntro            = "1. Uruchom telefon w trybie recovery (menu Restart).`r`n2. W recovery wybierz 'Apply update from ADB'.`r`n3. Kliknij OK i wskaż oficjalny plik OTA (.zip) dla TEGO modelu.`r`n`r`nNieodpowiedni plik może uszkodzić system!"
+        SideloadNoDevice         = "Nie widać telefonu w trybie sideload. Wybierz w recovery 'Apply update from ADB' i spróbuj ponownie."
+        SideloadPick             = "Wskaż plik OTA (.zip)"
+        SideloadConfirm          = "Wgrać {0} ({1}) na urządzenie {2}?`r`nNie odłączaj kabla do końca operacji."
+        SideloadStarted          = "Wysyłanie {0}... Nie odłączaj kabla."
+        SideloadDone             = "{0} wysłany. Dokończ instalację w recovery."
+        SideloadFail             = "Sideload nie powiódł się: {0}"
+        ToolPathSaved            = "Zapisano ścieżkę: {0}"
+        UadTitle                 = "Lista UAD"
+        UadDownloading           = "Pobieranie listy pakietów Universal Android Debloater..."
+        UadInvalid               = "Pobrany plik nie wygląda na listę UAD."
+        UadDone                  = "Lista UAD zapisana ({0} pakietów)."
+        UadFail                  = "Nie udało się pobrać listy UAD: {0}"
+        UadUnknownPkg            = "Pakietu nie ma na liście UAD."
+        UadNoList                = "Brak listy UAD - kliknij 'Pobierz listę UAD', aby widzieć opis i ocenę ryzyka pakietów."
+        UpdNoHash                = "Wydanie nie zawiera sumy kontrolnej SHA-256 dla {0}, więc nie da się sprawdzić, czy plik nie został podmieniony.`r`n`r`nZainstalować mimo to? (Nie = otwórz stronę wydania)"
+        UpdHashMismatch          = "Suma SHA-256 pobranego pliku nie zgadza się z opublikowaną - aktualizacja przerwana (plik usunięty)."
+        UpdSignatureMismatch     = "Nowa wersja nie ma ważnego podpisu tym samym certyfikatem co obecna - aktualizacja przerwana."
     }
     EN = @{
         DefaultPhone             = "Android Smartphone"
@@ -711,7 +944,7 @@ $script:Strings = @{
         ShotErrEmpty             = "Failed to capture image from phone."
         ApkTitle                 = "Install APK"
         ApkDialogTitle           = "Select APK file to install on the phone"
-        ApkDialogFilter          = "APK files (*.apk)|*.apk|All files (*.*)|*.*"
+        ApkDialogFilter          = "Android packages (*.apk;*.apks;*.xapk;*.apkm;*.aab)|*.apk;*.apks;*.xapk;*.apkm;*.aab|All files (*.*)|*.*"
         ApkInstalling            = "Installing {0} on the phone..."
         ApkDoneTitle             = "Installation complete!"
         ApkDoneBody              = "Successfully installed: {0}"
@@ -975,6 +1208,188 @@ $script:Strings = @{
         ConvErrMsg               = "Failed to convert video ({0})."
         MenuConvertVideoBusy     = "Converting video in progress (ffmpeg)..."
         ConvBusyBody             = "A background video conversion is already running. Please wait for completion."
+        ApkContainerEmpty        = "The archive {0} contains no APK files."
+        ApkInfoTitle             = "Install: {0}"
+        ApkInfoName              = "Name: {0}"
+        ApkInfoPkg               = "Package: {0}"
+        ApkInfoVer               = "Version: {0} (code {1})"
+        ApkInfoSdk               = "Min SDK: {0}   Target SDK: {1}"
+        ApkInfoAbi               = "ABIs: {0}"
+        ApkInfoParts             = "Parts (split APK): {0}"
+        ApkInfoTooNew            = "WARNING: the app needs SDK {0}, the phone has SDK {1} - installation will most likely fail."
+        ApkInfoPerms             = "Permissions ({0}):"
+        ApkInfoInstall           = "Install"
+        ApkObbFail               = "{0}: app installed, but not all OBB files were copied."
+        BundletoolMissing        = "{0} needs bundletool (.jar) and Java.`r`nPut bundletool-all-*.jar into tools\bundletool and install Java (JRE 11+), or set the paths in Settings."
+        DropTitle                = "Drop files to phone"
+        DropHint                 = "Drag files here:`r`n- APK / APKS / XAPK / APKM / AAB - install`r`n- other files and folders - copy to Download"
+        CrashTitle               = "App crash: {0}"
+        CrashBody                = "{0}: {1}`r`nDetails saved in the logs folder."
+        AppLogTitle              = "App logcat"
+        AppLogOldAndroid         = "Filtering logcat by process (--pid) needs Android 7.0+."
+        AppLogNotRunning         = "{0} is not running. Start it on the phone and try again."
+        AppLogSaved              = "App logcat saved: {0}"
+        AppMgrBtnPerms           = "Permissions..."
+        AppMgrBtnDoze            = "Battery optimization"
+        AppMgrBtnAppLog          = "App logcat"
+        AppMgrBtnUad             = "Download UAD list"
+        BatHealthTitle           = "Battery health"
+        BatHealthNA              = "n/a"
+        BatHealthModel           = "Phone"
+        BatHealthLevel           = "Level"
+        BatHealthStatus          = "Charge status"
+        BatHealthState           = "Health"
+        BatHealthTemp            = "Temperature"
+        BatHealthVolt            = "Voltage"
+        BatHealthTech            = "Technology"
+        BatHealthCharge          = "Charge now"
+        BatHealthCycles          = "Charge cycles"
+        BatHealthFull            = "Full capacity"
+        BatHealthDesign          = "Design capacity"
+        BatHealthPct             = "Health (full/design)"
+        BatHealthNote            = "Data comes from dumpsys battery and sysfs. Cycles and capacity are reported only by some vendors (usually Android 14+ or root)."
+        DiagTitle                = "Diagnostics"
+        DiagSaved                = "Diagnostic report saved: {0}. Passwords and tokens are hidden."
+        DozeTitle                = "Battery optimization (Doze)"
+        DozeSystem               = "{0} is on the system whitelist - it cannot be changed."
+        DozeAskRemove            = "{0} is excluded from battery optimization.`r`nRestore optimization (better for battery)?"
+        DozeAskAdd               = "Exclude {0} from battery optimization?`r`nThe app will be able to run in the background (e.g. notifications), at the cost of battery."
+        DozeDone                 = "Done: {0}"
+        DozeFail                 = "Failed: {0}"
+        GnirNoApk                = "gnirehtet.apk not found next to gnirehtet.exe. Download the full gnirehtet (Rust) package into tools\gnirehtet."
+        GnirStarted              = "Sharing the PC internet with the phone (reverse tethering) is on. Accept the VPN request on the phone."
+        GnirStopped              = "Reverse tethering (gnirehtet) stopped."
+        MdnsTitle                = "Phones on the network (mDNS)"
+        MdnsHint                 = "Devices with Wireless debugging on (Android 11+) in the same Wi-Fi network. 'pairing' entries need the code shown on the phone."
+        MdnsConnect              = "Connect / pair"
+        MdnsTagPair              = "pairing"
+        MdnsTagConnect           = "connect"
+        MdnsNone                 = "Nothing found. Turn on 'Wireless debugging' on the phone and click Refresh."
+        MdnsConnected            = "Connected to {0}"
+        MdnsConnectFail          = "Could not connect to {0}:`r`n{1}"
+        MenuBatHealth            = "Battery health (cycles, capacity)..."
+        MenuCrashWatch           = "Notify about app crashes"
+        MenuDiag                 = "Save diagnostics..."
+        MenuDropWin              = "Drop files window..."
+        MenuGnirehtet            = "PC internet over USB (gnirehtet)"
+        MenuGnirehtetStop        = "Stop gnirehtet"
+        MenuMdns                 = "Find phones on the network (mDNS)..."
+        MenuPathAapt2            = "aapt2 path..."
+        MenuPathBundletool       = "bundletool path (.jar)..."
+        MenuPathGnir             = "gnirehtet path..."
+        MenuPhoneSet             = "Phone settings"
+        MenuPortFwd              = "Port forwarding (forward / reverse)..."
+        MenuPsAnim05             = "Animations 0.5x (faster)"
+        MenuPsAnim1              = "Animations 1x (default)"
+        MenuPsAnim0              = "Animations off"
+        MenuPsDarkOn             = "Dark mode: on"
+        MenuPsDarkOff            = "Dark mode: off"
+        MenuPsStayOn             = "Stay awake while charging"
+        MenuPsStayOff            = "Normal screen timeout"
+        MenuPsDpi                = "Screen density (DPI)..."
+        MenuPsRes                = "Screen resolution..."
+        MenuPsReset              = "Reset DPI and resolution"
+        MenuPlug                 = "Smart plug at limit..."
+        MenuScrcpyAudioRec       = "Record video + audio (MKV)"
+        MenuScrcpyAudioRecStop   = "Stop scrcpy recording"
+        MenuScrcpyCamera         = "Phone camera preview"
+        MenuScrcpyNewDisp        = "App on a virtual display..."
+        MenuScrcpyOtg            = "OTG mode (keyboard and mouse without ADB)"
+        MenuSideload             = "OTA update (adb sideload)..."
+        MenuToasts               = "Modern Windows notifications"
+        MenuUadUpdate            = "Download/refresh UAD list (risk ratings)"
+        NeedAndroid              = "This feature needs {0} or newer."
+        OtgUsbOnly               = "OTG mode works over USB cable only."
+        OtgConfirm               = "OTG mode takes the phone exclusively: the ADB server will be stopped until the scrcpy window is closed (recording, logcat and background jobs will be interrupted).`r`nContinue?"
+        OtgTray                  = "ADB Monitor: OTG mode (ADB paused)"
+        OtgStarted               = "OTG mode started. Close the scrcpy window to return to ADB."
+        OtgEnded                 = "OTG mode ended - ADB resumed."
+        PermTitle                = "App permissions"
+        PermNone                 = "{0} has no changeable permissions."
+        PermDialogTitle          = "Permissions: {0}"
+        PermHint                 = "Checked = granted. Change carefully - revoking a permission may stop the app."
+        PermApply                = "Apply"
+        PermPartial              = "Changed: {0}. Errors: {1}"
+        PermDone                 = "Changed {0} permissions for {1}."
+        PhoneSetTitle            = "Phone settings"
+        PhoneSetDone             = "Setting changed."
+        PhoneSetFail             = "Could not change the setting (the phone may have refused)."
+        PhoneDpiTitle            = "Screen density (DPI)"
+        PhoneDpiPrompt           = "Physical: {0}, current: {1}. Enter a new value (120-800):"
+        PhoneResTitle            = "Screen resolution"
+        PhoneResPrompt           = "Physical: {0}, current: {1}. Enter a new one (e.g. 1080x2400):"
+        PhoneValueInvalid        = "Invalid value."
+        PhoneKeepPrompt          = "Keep the new display setting?`r`nNo (default) = restore the previous one."
+        PhoneReverted            = "Previous display setting restored."
+        PlugTitle                = "Smart plug at charge limit"
+        PlugLblType              = "Plug type:"
+        PlugTypeNone             = "(disabled)"
+        PlugLblHost              = "Address (IP / HA URL):"
+        PlugLblEntity            = "HA entity (switch.xxx):"
+        PlugLblToken             = "HA token:"
+        PlugTokenSaved           = "Token saved (DPAPI-encrypted). Type a new one to change it."
+        PlugTokenHint            = "Long-lived access token from your Home Assistant profile. Stored encrypted (DPAPI)."
+        PlugAutoOn               = "Switch the plug on again when the battery drops 5% below the limit"
+        PlugHelp                 = "When a non-rooted phone reaches the limit, ADB Monitor switches off the charger's plug. Shelly/Tasmota: local IP address. Home Assistant: e.g. http://homeassistant.local:8123."
+        PlugTestOff              = "Test: off"
+        PlugTestOn               = "Test: on"
+        PlugTestResult           = "Result: {0}"
+        PlugSaved                = "Smart plug settings saved."
+        PlugBadConfig            = "Invalid plug address or entity."
+        PlugNoToken              = "Home Assistant token missing."
+        PlugOffBody              = "Battery {0}% - smart plug with the charger switched off."
+        PlugOnBody               = "Battery {0}% (limit {1}%) - smart plug switched on again."
+        PlugNoteFail             = "`r`nCould not switch off the smart plug (details in the diagnostic log)."
+        PortTitle                = "Port forwarding"
+        PortTypeReverse          = "reverse: phone -> PC"
+        PortTypeForward          = "forward: PC -> phone"
+        PortLblPorts             = "PC port / phone port:"
+        PortHint                 = "reverse lets an app on the phone reach localhost:PORT on the PC (e.g. a dev server). forward is the other way round."
+        PortBtnAdd               = "Add"
+        PortBtnRemove            = "Remove selected"
+        PortRowReverse           = "reverse  phone {0}  ->  PC {1}"
+        PortRowForward           = "forward  PC {0}  ->  phone {1}"
+        PortNone                 = "(no forwards)"
+        PortInvalid              = "Enter ports between 1 and 65535."
+        RiskCritical             = "package critical for the system (bootloop risk)"
+        RiskUadUnsafe            = "UAD list: 'Unsafe' - removal can break the system"
+        RiskUadExpert            = "UAD list: 'Expert' - for advanced users only"
+        RiskUadAdvanced          = "UAD list: 'Advanced' - may break important features"
+        RiskImportant            = "important system component (phone, SMS, Google Play, network)"
+        RiskBlockedMsg           = "Action '{1}' for {0} is BLOCKED:`r`n{2}`r`n`r`nThis safeguard prevents bootloops and data loss."
+        RiskWarnMsg              = "WARNING - {0}:`r`n{2}`r`n`r`nReally run '{1}'?"
+        RiskTagBlocked           = "BLOCKED"
+        RiskTagWarn              = "RISKY"
+        ScrcpyTooOld             = "This feature needs scrcpy {0} or newer (you have {1})."
+        ScrcpyAudioRecStarted    = "Recording video and audio: {0}. Stop it from the scrcpy menu."
+        ScrcpyRecEmpty           = "The scrcpy recording is empty or was not created."
+        ScrcpyNewDispTitle       = "scrcpy virtual display"
+        ScrcpyNewDispPrompt      = "Package name of the app to start (empty = blank display):"
+        SelectAapt2Title         = "Select aapt2.exe"
+        SelectAapt2Filter        = "aapt2.exe|aapt2.exe|Programs (*.exe)|*.exe"
+        SelectBundletoolTitle    = "Select bundletool (.jar)"
+        SelectBundletoolFilter   = "bundletool (*.jar)|*.jar"
+        SelectGnirTitle          = "Select gnirehtet.exe"
+        SelectGnirFilter         = "gnirehtet.exe|gnirehtet.exe|Programs (*.exe)|*.exe"
+        SideloadTitle            = "OTA update (sideload)"
+        SideloadIntro            = "1. Reboot the phone to recovery (Reboot menu).`r`n2. In recovery choose 'Apply update from ADB'.`r`n3. Click OK and pick the official OTA file (.zip) for THIS model.`r`n`r`nA wrong file can damage the system!"
+        SideloadNoDevice         = "No phone in sideload mode. Choose 'Apply update from ADB' in recovery and try again."
+        SideloadPick             = "Select the OTA file (.zip)"
+        SideloadConfirm          = "Flash {0} ({1}) to device {2}?`r`nDo not unplug the cable until it finishes."
+        SideloadStarted          = "Sending {0}... Do not unplug the cable."
+        SideloadDone             = "{0} sent. Finish the installation in recovery."
+        SideloadFail             = "Sideload failed: {0}"
+        ToolPathSaved            = "Path saved: {0}"
+        UadTitle                 = "UAD list"
+        UadDownloading           = "Downloading the Universal Android Debloater package list..."
+        UadInvalid               = "The downloaded file does not look like a UAD list."
+        UadDone                  = "UAD list saved ({0} packages)."
+        UadFail                  = "Could not download the UAD list: {0}"
+        UadUnknownPkg            = "Package not on the UAD list."
+        UadNoList                = "No UAD list - click 'Download UAD list' to see package descriptions and risk ratings."
+        UpdNoHash                = "The release has no SHA-256 checksum for {0}, so the file cannot be verified.`r`n`r`nInstall anyway? (No = open the release page)"
+        UpdHashMismatch          = "The SHA-256 of the downloaded file does not match the published one - update aborted (file deleted)."
+        UpdSignatureMismatch     = "The new version is not validly signed with the same certificate as the current one - update aborted."
     }
 }
 
@@ -985,6 +1400,68 @@ function T([string]$key, [object[]]$fmtArgs = @()) {
         try { return ([string]::Format($txt, $fmtArgs)) } catch { return $txt }
     }
     return $txt
+}
+
+# --- Diagnostic log (failures are traced instead of silently swallowed) ---
+function Get-AppDataDir {
+    # Program folder when writable (installed / portable), otherwise %LOCALAPPDATA%\ADBMonitor_data
+    if ($script:AppDataDir) { return $script:AppDataDir }
+    $dir = $PSScriptRoot
+    try {
+        $probe = Join-Path $dir ".adb_monitor_write_test"
+        [System.IO.File]::WriteAllText($probe, "x")
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    } catch {
+        $dir = Join-Path $env:LOCALAPPDATA "ADBMonitor_data"
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    }
+    $script:AppDataDir = $dir
+    return $dir
+}
+
+function Get-AppLogPath {
+    return (Join-Path (Get-AppDataDir) "adb_monitor_debug.log")
+}
+
+function Write-AppLog([string]$message, $errorRecord = $null) {
+    try {
+        $path = Get-AppLogPath
+        $fi = New-Object System.IO.FileInfo($path)
+        if ($fi.Exists -and $fi.Length -gt 1MB) {
+            $old = "$path.1"
+            if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+            Move-Item -LiteralPath $path -Destination $old -Force -ErrorAction SilentlyContinue
+        }
+        $line = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss") + " " + $message
+        if ($null -ne $errorRecord) {
+            $ex = if ($errorRecord -is [System.Management.Automation.ErrorRecord]) { $errorRecord.Exception } else { $errorRecord }
+            if ($ex -is [System.Exception]) { $line += " | " + $ex.GetType().Name + ": " + $ex.Message } else { $line += " | " + [string]$ex }
+            if ($errorRecord -is [System.Management.Automation.ErrorRecord] -and $errorRecord.InvocationInfo) {
+                $line += " (line " + $errorRecord.InvocationInfo.ScriptLineNumber + ")"
+            }
+        }
+        [System.IO.File]::AppendAllText($path, $line + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    } catch {}
+}
+
+# --- Menu items that follow the UI language automatically ---
+function Add-LocMenuItem($items, [string]$key, $afterItem = $null) {
+    $mi = New-Object System.Windows.Forms.ToolStripMenuItem((T $key))
+    if ($afterItem) {
+        $idx = $items.IndexOf($afterItem)
+        if ($idx -ge 0) { $items.Insert($idx + 1, $mi) } else { $items.Add($mi) | Out-Null }
+    } else {
+        $items.Add($mi) | Out-Null
+    }
+    $script:LocItems.Add(@{ Item = $mi; Key = $key })
+    return $mi
+}
+
+function Add-MenuSeparatorAfter($items, $afterItem) {
+    $sep = New-Object System.Windows.Forms.ToolStripSeparator
+    $idx = $items.IndexOf($afterItem)
+    if ($idx -ge 0) { $items.Insert($idx + 1, $sep) } else { $items.Add($sep) | Out-Null }
+    return $sep
 }
 
 # --- Load and save settings ---
@@ -1005,6 +1482,14 @@ function Load-MonitorConfig {
                     "ShizukuCommand"      { $script:ShizukuCommand = $v }
                     "PorterCommand"       { $script:PorterCommand = $v }
                     "GitHubRepo"          { if ($v) { $script:GitHubRepo = $v } }
+                    "UseToasts"           { $script:UseToasts = ($v -eq "1" -or $v -eq "True") }
+                    "CrashWatch"          { $script:CrashWatchEnabled = ($v -eq "1" -or $v -eq "True") }
+                    "PlugType"            { if (@("None", "Shelly1", "Shelly2", "Tasmota", "HomeAssistant") -contains $v) { $script:PlugType = $v } }
+                    "PlugHost"            { $script:PlugHost = $v }
+                    "PlugEntity"          { $script:PlugEntity = $v }
+                    "PlugTokenEnc"        { $script:PlugTokenEnc = $v }
+                    "PlugAutoOn"          { $script:PlugAutoOn = ($v -eq "1" -or $v -eq "True") }
+                    "UadListUrl"          { if ($v -match '^https://') { $script:UadListUrl = $v } }
                 }
             }
         }
@@ -1022,10 +1507,18 @@ function Save-MonitorConfig {
             "AutoReconnectBridge=$(if ($script:AutoReconnectBridge) { 1 } else { 0 })",
             "ShizukuCommand=$($script:ShizukuCommand)",
             "PorterCommand=$($script:PorterCommand)",
-            "GitHubRepo=$($script:GitHubRepo)"
+            "GitHubRepo=$($script:GitHubRepo)",
+            "UseToasts=$(if ($script:UseToasts) { 1 } else { 0 })",
+            "CrashWatch=$(if ($script:CrashWatchEnabled) { 1 } else { 0 })",
+            "PlugType=$($script:PlugType)",
+            "PlugHost=$($script:PlugHost)",
+            "PlugEntity=$($script:PlugEntity)",
+            "PlugTokenEnc=$($script:PlugTokenEnc)",
+            "PlugAutoOn=$(if ($script:PlugAutoOn) { 1 } else { 0 })",
+            "UadListUrl=$($script:UadListUrl)"
         )
         Set-Content -LiteralPath $script:MonitorConfigFile -Value $lines -Force -Encoding UTF8
-    } catch {}
+    } catch { Write-AppLog "Save-MonitorConfig" $_ }
 }
 
 Load-MonitorConfig
@@ -1422,6 +1915,8 @@ if (-not (Find-Adb)) {
     $mutex.Dispose()
     exit
 }
+# scrcpy / gnirehtet started from here use the same adb (avoids two adb servers fighting over the port)
+$env:ADB = $script:AdbPath
 
 # --- Silent ADB execution ---
 function Get-TaskText($task, [int]$waitMs = 2000) {
@@ -1472,13 +1967,16 @@ function Start-AdbChainStep($task) {
     $id = [guid]::NewGuid().ToString("N")
     $task.OutFile = Join-Path $env:TEMP "adb_monitor_bg_$id.out"
     $task.ErrFile = Join-Path $env:TEMP "adb_monitor_bg_$id.err"
-    $task.Proc = Start-Process -FilePath $script:AdbPath -ArgumentList $argStr -RedirectStandardOutput $task.OutFile -RedirectStandardError $task.ErrFile -WindowStyle Hidden -PassThru
+    $exe = if ($task.Exe) { $task.Exe } else { $script:AdbPath }
+    $task.Proc = Start-Process -FilePath $exe -ArgumentList $argStr -RedirectStandardOutput $task.OutFile -RedirectStandardError $task.ErrFile -WindowStyle Hidden -PassThru
     if ($task.Proc) { try { $null = $task.Proc.Handle } catch {} }
 }
 
-function Start-AdbChain([string]$kind, [string[]]$argList, [hashtable]$ctx) {
+function Start-AdbChain([string]$kind, [string[]]$argList, [hashtable]$ctx, [string]$exe = "", [bool]$stopOnError = $false) {
     if (-not $argList -or $argList.Count -eq 0) { return $null }
     $task = @{
+        Exe         = $exe
+        StopOnError = $stopOnError
         Kind    = $kind
         ArgList = @($argList)
         Index   = 0
@@ -1518,6 +2016,7 @@ function Stop-AllBackgroundAdbTasks {
         foreach ($pf in $partials) {
             if ($pf -and (Test-Path -LiteralPath $pf)) { Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue }
         }
+        if ($task.Ctx -and $task.Ctx.TempDir) { Remove-TempDirSafe $task.Ctx.TempDir }
     }
     $script:BgTasks.Clear()
 }
@@ -1536,13 +2035,15 @@ function Update-BackgroundAdbTasks {
         $task.Results.Add(@{ Args = $task.ArgList[$task.Index]; Text = $txt; ExitCode = $exitCode })
         $task.Proc = $null
         $task.Index++
-        if ($task.Index -lt $task.ArgList.Count) {
+        $stepFailed = ($task.StopOnError -and $null -ne $exitCode -and $exitCode -ne 0)
+        if ($task.Index -lt $task.ArgList.Count -and -not $stepFailed) {
             try { Start-AdbChainStep $task; continue } catch {
+                Write-AppLog "Background step start ($($task.Kind))" $_
                 $task.Results.Add(@{ Args = ""; Text = $_.Exception.Message; ExitCode = -1 })
             }
         }
         [void]$script:BgTasks.Remove($task)
-        try { Complete-AdbChain $task } catch {}
+        try { Complete-AdbChain $task } catch { Write-AppLog "Complete-AdbChain $($task.Kind)" $_ }
     }
 }
 
@@ -1841,7 +2342,17 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
     }
 
     if (-not $batInfo.IsCharging -and -not $batInfo.IsFull) {
-        if (-not $script:ChargeCutoffActive) { $script:ChargeLimitNotified = $false }
+        # Smart plug switched off at the limit: switch it back on after the battery drops 5 points
+        if ($script:PlugOffActive -and $script:PlugOffSerial -eq $serial -and $script:PlugAutoOn -and $limit -gt 0 -and $batInfo.Level -le ($limit - 5)) {
+            if ((Invoke-SmartPlug $true).Ok) {
+                $script:PlugOffActive = $false
+                $script:PlugOffSerial = $null
+                $script:ChargeLimitNotified = $false
+                Show-Balloon (T "BatResumedTitle") (T "PlugOnBody" @($batInfo.Level, $limit)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            }
+            return
+        }
+        if (-not $script:ChargeCutoffActive -and -not $script:PlugOffActive) { $script:ChargeLimitNotified = $false }
         if ($script:ChargeCutoffActive -and $script:ChargeCutoffSerial -eq $serial -and $limit -gt 0 -and $batInfo.Level -le ($limit - 5)) {
             $res = Set-PhoneChargingState $serial $true
             if ($res.Success) {
@@ -1876,6 +2387,18 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
                 Show-Balloon (T "LimitReachedTitle" @($limit)) (T "LimitReachedRootBody" @($batInfo.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
             } else {
                 $extraNote = if ($cut.Reason -eq "NO_ROOT") { T "LimitNoteNoRoot" } else { T "LimitNoteUnsupported" }
+            }
+        }
+
+        # No root (or root cut failed): a configured smart plug can still stop charging
+        if (-not $cutSucceeded -and $script:PlugType -and $script:PlugType -ne "None") {
+            if ((Invoke-SmartPlug $false).Ok) {
+                $script:PlugOffActive = $true
+                $script:PlugOffSerial = $serial
+                $cutSucceeded = $true
+                Show-Balloon (T "LimitReachedTitle" @($limit)) (T "PlugOffBody" @($batInfo.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            } else {
+                $extraNote += (T "PlugNoteFail")
             }
         }
 
@@ -2718,6 +3241,55 @@ $menu.Items.Add($menuSettings) | Out-Null
 $menu.Items.Add("-") | Out-Null
 
 $itemExit = $menu.Items.Add((T "MenuExit"))
+
+# --- v2.7 menu items (texts follow the UI language through $script:LocItems) ---
+$itemDropWin   = Add-LocMenuItem $menuQuick.DropDownItems "MenuDropWin" $itemPushFile
+$menuQuick.DropDownItems.Add("-") | Out-Null
+$itemGnirehtet = Add-LocMenuItem $menuQuick.DropDownItems "MenuGnirehtet"
+
+$itemMdns      = Add-LocMenuItem $menuWifi.DropDownItems "MenuMdns" $itemWifiPair11
+
+$itemPortFwd   = Add-LocMenuItem $menuTools.DropDownItems "MenuPortFwd" $itemApk
+$menuPhoneSet  = Add-LocMenuItem $menuTools.DropDownItems "MenuPhoneSet" $itemPortFwd
+$itemPsAnim05  = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsAnim05"
+$itemPsAnim1   = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsAnim1"
+$itemPsAnim0   = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsAnim0"
+$menuPhoneSet.DropDownItems.Add("-") | Out-Null
+$itemPsDarkOn  = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsDarkOn"
+$itemPsDarkOff = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsDarkOff"
+$itemPsStayOn  = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsStayOn"
+$itemPsStayOff = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsStayOff"
+$menuPhoneSet.DropDownItems.Add("-") | Out-Null
+$itemPsDpi     = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsDpi"
+$itemPsRes     = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsRes"
+$itemPsReset   = Add-LocMenuItem $menuPhoneSet.DropDownItems "MenuPsReset"
+
+$menuScrcpy.DropDownItems.Add("-") | Out-Null
+$itemScrcpyAudioRec = Add-LocMenuItem $menuScrcpy.DropDownItems "MenuScrcpyAudioRec"
+$itemScrcpyCamera   = Add-LocMenuItem $menuScrcpy.DropDownItems "MenuScrcpyCamera"
+$itemScrcpyNewDisp  = Add-LocMenuItem $menuScrcpy.DropDownItems "MenuScrcpyNewDisp"
+$itemScrcpyOtg      = Add-LocMenuItem $menuScrcpy.DropDownItems "MenuScrcpyOtg"
+
+$menuApps.DropDownItems.Add("-") | Out-Null
+$itemUadUpdate = Add-LocMenuItem $menuApps.DropDownItems "MenuUadUpdate"
+
+$itemCrashWatch = Add-LocMenuItem $menuLogs.DropDownItems "MenuCrashWatch" $itemBugreport
+$itemCrashWatch.CheckOnClick = $true
+$itemCrashWatch.Checked = $script:CrashWatchEnabled
+
+$itemSideload  = Add-LocMenuItem $menuReboot.DropDownItems "MenuSideload" $itemRebDown
+
+$itemBatHealth = Add-LocMenuItem $menuBattery.DropDownItems "MenuBatHealth" $itemBatRefresh
+$itemPlug      = Add-LocMenuItem $menuBattery.DropDownItems "MenuPlug" $itemBatHook
+
+$itemToasts    = Add-LocMenuItem $menuSettings.DropDownItems "MenuToasts" $itemAutostart
+$itemToasts.CheckOnClick = $true
+$itemToasts.Checked = $script:UseToasts
+$itemPathGnir  = Add-LocMenuItem $menuSettings.DropDownItems "MenuPathGnir" $itemPathFfmpeg
+$itemPathAapt2 = Add-LocMenuItem $menuSettings.DropDownItems "MenuPathAapt2" $itemPathGnir
+$itemPathBtool = Add-LocMenuItem $menuSettings.DropDownItems "MenuPathBundletool" $itemPathAapt2
+$itemDiag      = Add-LocMenuItem $menuSettings.DropDownItems "MenuDiag" $itemOpenTools
+
 $notify.ContextMenuStrip = $menu
 
 Update-DevicesMenu
@@ -2799,6 +3371,9 @@ function Apply-UiLanguage {
     $itemPathFfmpeg.Text      = T "MenuPathFfmpeg"
     $itemOpenTools.Text       = T "MenuOpenTools"
     $itemExit.Text            = T "MenuExit"
+    foreach ($li in $script:LocItems) { try { $li.Item.Text = T $li.Key } catch {} }
+    if ($itemScrcpyAudioRec -and $script:ScrcpyRecProcess -and -not $script:ScrcpyRecProcess.HasExited) { $itemScrcpyAudioRec.Text = T "MenuScrcpyAudioRecStop" }
+    if ($itemGnirehtet -and $script:GnirehtetProcess -and -not $script:GnirehtetProcess.HasExited) { $itemGnirehtet.Text = T "MenuGnirehtetStop" }
 
     Update-DevicesMenu
     Update-CapabilitiesMenu $script:DeviceCaps
@@ -2839,7 +3414,57 @@ function Set-TrayText([string]$text) {
     $notify.Text = $text
 }
 
+# --- Windows toast notifications (WinRT, PowerShell 5.1) with balloon fallback ---
+function Register-ToastAppId {
+    if ($null -ne $script:ToastReady) { return $script:ToastReady }
+    try {
+        $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+        if ($script:IsPortable) {
+            # Portable: leave no registry traces on someone else's PC -> use PowerShell's own app id
+            $script:ToastAppIdInUse = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+        } else {
+            $key = "HKCU:\Software\Classes\AppUserModelId\$($script:ToastAppId)"
+            if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+            Set-ItemProperty -LiteralPath $key -Name "DisplayName" -Value "ADB Monitor"
+            $ico = Join-Path $PSScriptRoot "icons\usb-connected-256.ico"
+            if (Test-Path -LiteralPath $ico) { Set-ItemProperty -LiteralPath $key -Name "IconUri" -Value $ico }
+            $script:ToastAppIdInUse = $script:ToastAppId
+        }
+        $script:ToastReady = $true
+    } catch {
+        Write-AppLog "Toast notifications unavailable" $_
+        $script:ToastReady = $false
+    }
+    return $script:ToastReady
+}
+
+function Show-Toast([string]$title, [string]$msg, [string]$kind) {
+    if (-not (Register-ToastAppId)) { return $false }
+    try {
+        $t = [System.Security.SecurityElement]::Escape($title)
+        $m = [System.Security.SecurityElement]::Escape($msg)
+        $audio = if ($kind -eq "Info" -or $kind -eq "None") { "<audio silent=`"true`"/>" } else { "" }
+        $xmlText = "<toast><visual><binding template=`"ToastGeneric`"><text>$t</text><text>$m</text></binding></visual>$audio</toast>"
+        $doc = New-Object Windows.Data.Xml.Dom.XmlDocument
+        $doc.LoadXml($xmlText)
+        $toast = New-Object Windows.UI.Notifications.ToastNotification($doc)
+        $toast.Tag = "adbm" + [guid]::NewGuid().ToString("N").Substring(0, 10)
+        $toast.Group = "ADBMonitor"
+        $toast.ExpirationTime = [DateTimeOffset]::Now.AddHours(12)
+        [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($script:ToastAppIdInUse).Show($toast)
+        return $true
+    } catch {
+        $script:ToastFailCount++
+        Write-AppLog "Show-Toast failed ($($script:ToastFailCount))" $_
+        return $false
+    }
+}
+
 function Show-Balloon([string]$title, [string]$msg, [System.Windows.Forms.ToolTipIcon]$iconType) {
+    if ($script:UseToasts -and $script:ToastFailCount -lt 3) {
+        if (Show-Toast $title $msg ([string]$iconType)) { return }
+    }
     $notify.BalloonTipTitle = $title
     $notify.BalloonTipText = $msg
     $notify.BalloonTipIcon = $iconType
@@ -2975,22 +3600,24 @@ function Send-ClipboardTextToPhone {
     }
 }
 
-function Push-FilesToPhone {
+function Push-FilesToPhone([string[]]$preselected = @()) {
     if (-not $script:ActiveSerial) {
         Show-Balloon (T "PushTitle") (T "NoAdbConnected") ([System.Windows.Forms.ToolTipIcon]::Warning)
         return
     }
-    $dlg = New-Object System.Windows.Forms.OpenFileDialog
-    $dlg.Title = T "PushDialogTitle"
-    $dlg.Filter = T "PushDialogFilter"
-    $dlg.Multiselect = $true
-    $files = @()
-    try {
-        $dlgRes = Invoke-WithPausedTimer { $dlg.ShowDialog() }
-        if ($dlgRes -ne [System.Windows.Forms.DialogResult]::OK) { return }
-        $files = @($dlg.FileNames)
-    } finally {
-        $dlg.Dispose()
+    $files = @($preselected | Where-Object { $_ })
+    if ($files.Count -eq 0) {
+        $dlg = New-Object System.Windows.Forms.OpenFileDialog
+        $dlg.Title = T "PushDialogTitle"
+        $dlg.Filter = T "PushDialogFilter"
+        $dlg.Multiselect = $true
+        try {
+            $dlgRes = Invoke-WithPausedTimer { $dlg.ShowDialog() }
+            if ($dlgRes -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            $files = @($dlg.FileNames)
+        } finally {
+            $dlg.Dispose()
+        }
     }
     if ($files.Count -eq 0) { return }
     $serial = $script:ActiveSerial
@@ -2999,7 +3626,7 @@ function Push-FilesToPhone {
     $argList = @()
     $leafs = @()
     foreach ($f in $files) {
-        $leaf = Split-Path $f -Leaf
+        $leaf = Split-Path ($f.TrimEnd('\')) -Leaf
         $leafs += $leaf
         $argList += "-s `"$serial`" push `"$f`" `"/sdcard/Download/$leaf`""
     }
@@ -3128,7 +3755,7 @@ function Connect-AdbWifi {
     }
 }
 
-function Pair-AdbWifi11 {
+function Pair-AdbWifi11([string]$prefillAddress = "") {
     $form = New-Object System.Windows.Forms.Form
     $form.Text = T "PairDialogTitle"
     $form.Size = New-Object System.Drawing.Size(520, 295)
@@ -3153,6 +3780,7 @@ function Pair-AdbWifi11 {
     $tbAddr = New-Object System.Windows.Forms.TextBox
     $tbAddr.Location = New-Object System.Drawing.Point(14, 74)
     $tbAddr.Size = New-Object System.Drawing.Size(476, 24)
+    if ($prefillAddress) { $tbAddr.Text = $prefillAddress }
     $form.Controls.Add($tbAddr)
 
     $lblCode = New-Object System.Windows.Forms.Label
@@ -3290,22 +3918,17 @@ function Install-Apk {
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Title = T "ApkDialogTitle"
     $dlg.Filter = T "ApkDialogFilter"
-    $apk = $null
+    $dlg.Multiselect = $true
+    $files = @()
     try {
         $dlgRes = Invoke-WithPausedTimer { $dlg.ShowDialog() }
         if ($dlgRes -ne [System.Windows.Forms.DialogResult]::OK) { return }
-        $apk = $dlg.FileName
+        $files = @($dlg.FileNames)
     } finally {
         $dlg.Dispose()
     }
-    $name = Split-Path $apk -Leaf
-    try {
-        # Background install: large APKs over Wi-Fi are no longer killed after 60 s
-        Start-AdbChain "apk" @("-s `"$($script:ActiveSerial)`" install -r `"$apk`"") @{ Name = $name } | Out-Null
-        Show-Balloon (T "ApkTitle") (T "ApkInstalling" @($name)) ([System.Windows.Forms.ToolTipIcon]::Info)
-    } catch {
-        Show-Balloon (T "ApkErrTitle") (T "ApkErrBody" @($name, $_.Exception.Message)) ([System.Windows.Forms.ToolTipIcon]::Error)
-    }
+    # APK, split APK set, APKS / XAPK / APKM containers and AAB (bundletool) - all in the background
+    Install-PackageFiles $files
 }
 
 function Start-ScrcpyProfile([string]$profile) {
@@ -3656,7 +4279,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "$(T 'AppMgrTitle') — $($script:ActiveModel)"
-    $form.Size = New-Object System.Drawing.Size(660, 520)
+    $form.Size = New-Object System.Drawing.Size(660, 580)
     $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
     $form.TopMost = $true
 
@@ -3693,14 +4316,21 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
 
     $listBox = New-Object System.Windows.Forms.ListBox
     $listBox.Location = New-Object System.Drawing.Point(12, 44)
-    $listBox.Size = New-Object System.Drawing.Size(620, 320)
+    $listBox.Size = New-Object System.Drawing.Size(620, 290)
     $listBox.Font = New-Object System.Drawing.Font("Consolas", 9.5)
     $form.Controls.Add($listBox)
 
     $lblCount = New-Object System.Windows.Forms.Label
-    $lblCount.Location = New-Object System.Drawing.Point(12, 370)
+    $lblCount.Location = New-Object System.Drawing.Point(12, 340)
     $lblCount.Size = New-Object System.Drawing.Size(620, 18)
     $form.Controls.Add($lblCount)
+
+    # UAD description + risk rating of the selected package
+    $lblUad = New-Object System.Windows.Forms.Label
+    $lblUad.Location = New-Object System.Drawing.Point(12, 360)
+    $lblUad.Size = New-Object System.Drawing.Size(620, 32)
+    $lblUad.ForeColor = [System.Drawing.Color]::DimGray
+    $form.Controls.Add($lblUad)
 
     # Row 1 of action buttons
     $btnPull = New-Object System.Windows.Forms.Button
@@ -3723,7 +4353,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
 
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = T "BtnClose"
-    $btnClose.Location = New-Object System.Drawing.Point(532, 436)
+    $btnClose.Location = New-Object System.Drawing.Point(532, 516)
     $btnClose.Size = New-Object System.Drawing.Size(100, 30)
     $btnClose.Add_Click({ $form.Close() })
     $form.Controls.Add($btnClose)
@@ -3747,7 +4377,33 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     $btnRestore.Size = New-Object System.Drawing.Size(145, 30)
     $form.Controls.Add($btnRestore)
 
+    # Row 3: permissions, Doze whitelist, per-app logcat, UAD list
+    $btnPerms = New-Object System.Windows.Forms.Button
+    $btnPerms.Text = T "AppMgrBtnPerms"
+    $btnPerms.Location = New-Object System.Drawing.Point(12, 476)
+    $btnPerms.Size = New-Object System.Drawing.Size(145, 30)
+    $form.Controls.Add($btnPerms)
+
+    $btnDoze = New-Object System.Windows.Forms.Button
+    $btnDoze.Text = T "AppMgrBtnDoze"
+    $btnDoze.Location = New-Object System.Drawing.Point(165, 476)
+    $btnDoze.Size = New-Object System.Drawing.Size(145, 30)
+    $form.Controls.Add($btnDoze)
+
+    $btnAppLog = New-Object System.Windows.Forms.Button
+    $btnAppLog.Text = T "AppMgrBtnAppLog"
+    $btnAppLog.Location = New-Object System.Drawing.Point(318, 476)
+    $btnAppLog.Size = New-Object System.Drawing.Size(145, 30)
+    $form.Controls.Add($btnAppLog)
+
+    $btnUad = New-Object System.Windows.Forms.Button
+    $btnUad.Text = T "AppMgrBtnUad"
+    $btnUad.Location = New-Object System.Drawing.Point(471, 476)
+    $btnUad.Size = New-Object System.Drawing.Size(161, 30)
+    $form.Controls.Add($btnUad)
+
     $script:AppMgrAllPkgs = @()
+    [void](Import-UadList)
 
     $applyFilter = {
         $q = $tbFilter.Text.Trim()
@@ -3818,6 +4474,32 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     $cmbCat.Add_SelectedIndexChanged($loadPackages)
     $btnRefresh.Add_Click($loadPackages)
     $tbFilter.Add_TextChanged($applyFilter)
+    $listBox.Add_SelectedIndexChanged({
+        if ($listBox.SelectedItem) {
+            try { $lblUad.Text = Get-PackageInfoLine ([string]$listBox.SelectedItem) } catch { $lblUad.Text = "" }
+        } else { $lblUad.Text = "" }
+    })
+
+    $btnPerms.Add_Click({
+        $pkg = & $getSelectedPkg
+        if (-not $pkg) { return }
+        Show-AppPermissionsDialog $serial $pkg
+    })
+    $btnDoze.Add_Click({
+        $pkg = & $getSelectedPkg
+        if (-not $pkg) { return }
+        Switch-DozeWhitelist $serial $pkg
+    })
+    $btnAppLog.Add_Click({
+        $pkg = & $getSelectedPkg
+        if (-not $pkg) { return }
+        Save-AppLogcat $serial $pkg
+    })
+    $btnUad.Add_Click({
+        $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+        try { Update-UadList } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
+        if ($listBox.SelectedItem) { $lblUad.Text = Get-PackageInfoLine ([string]$listBox.SelectedItem) }
+    })
 
     $btnPull.Add_Click({
         $pkg = & $getSelectedPkg
@@ -3835,6 +4517,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     $btnClear.Add_Click({
         $pkg = & $getSelectedPkg
         if (-not $pkg) { return }
+        if (-not (Confirm-PackageRisk $pkg "pm clear")) { return }
         $ans = [System.Windows.Forms.MessageBox]::Show((T "AppMgrConfirmClear" @($pkg)), (T "AppMgrTitle"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $r = Invoke-Adb "-s `"$serial`" shell pm clear $pkg" 8000 $true
@@ -3848,6 +4531,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     $btnDisable.Add_Click({
         $pkg = & $getSelectedPkg
         if (-not $pkg) { return }
+        if (-not (Confirm-PackageRisk $pkg "disable")) { return }
         $ans = [System.Windows.Forms.MessageBox]::Show((T "AppMgrConfirmDisable" @($pkg)), (T "AppMgrTitle"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $r = Invoke-Adb "-s `"$serial`" shell pm disable-user --user 0 $pkg" 8000 $true
@@ -3862,6 +4546,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     $btnUninstall.Add_Click({
         $pkg = & $getSelectedPkg
         if (-not $pkg) { return }
+        if (-not (Confirm-PackageRisk $pkg "uninstall")) { return }
         $ans = [System.Windows.Forms.MessageBox]::Show((T "AppMgrConfirmUninstall" @($pkg)), (T "AppMgrTitle"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $r = Invoke-Adb "-s `"$serial`" shell pm uninstall -k --user 0 $pkg" 10000 $true
@@ -3968,6 +4653,20 @@ function Close-AppCleanly {
         $script:ChargeCutoffActive = $false
         $script:ChargeCutoffSerial = $null
     }
+    # Same for a smart plug switched off at the limit
+    if ($script:PlugOffActive) {
+        try { [void](Invoke-SmartPlug $true) } catch {}
+        $script:PlugOffActive = $false
+    }
+    try { Stop-DeviceTracker } catch {}
+    try { Stop-CrashWatcher } catch {}
+    try { Stop-ScrcpyRecording } catch {}
+    try { Stop-Gnirehtet $false } catch {}
+    if ($script:OtgProcess) {
+        try { if (-not $script:OtgProcess.HasExited) { $script:OtgProcess.Kill() } } catch {}
+        $script:OtgProcess = $null
+    }
+    if ($script:DropForm) { try { $script:DropForm.Close(); $script:DropForm.Dispose() } catch {}; $script:DropForm = $null }
     if ($script:LogcatProcess) { Stop-LiveLogcat $true }
     if ($script:ScreenRecProcess) { Stop-ScreenRecord $true $true }
     Stop-AllBackgroundAdbTasks
@@ -3995,7 +4694,7 @@ function Close-AppCleanly {
     [System.Windows.Forms.Application]::Exit()
 }
 
-function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$newVersion, [string]$fallbackHtmlUrl) {
+function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$newVersion, [string]$fallbackHtmlUrl, [string]$expectedSha256 = "") {
     if ($script:SelfUpdateRunning) { return }
     if ($script:BgTasks.Count -gt 0) {
         Show-Balloon (T "UpdTitle") (T "BgBusyUpdate") ([System.Windows.Forms.ToolTipIcon]::Warning)
@@ -4035,6 +4734,16 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
 
         if (-not (Test-Path -LiteralPath $dlPath) -or ((Get-Item -LiteralPath $dlPath).Length -lt 4096)) {
             throw (T "UpdInvalidFile")
+        }
+
+        # Integrity: the downloaded asset must match the SHA-256 published with the release
+        if ($expectedSha256) {
+            $actual = (Get-FileHash -LiteralPath $dlPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expectedSha256.ToLowerInvariant()) {
+                Remove-Item -LiteralPath $dlPath -Force -ErrorAction SilentlyContinue
+                Write-AppLog "Update hash mismatch: expected $expectedSha256, got $actual"
+                throw (T "UpdHashMismatch")
+            }
         }
 
         $stageDir = Join-Path $updRoot "staged"
@@ -4082,6 +4791,15 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
 
         if (-not $stagedScript -or -not (Test-Path -LiteralPath $stagedScript)) {
             throw (T "UpdNoScriptInZip")
+        }
+
+        # A signed installation only accepts an update signed by the same certificate
+        try { $curSig = Get-AuthenticodeSignature -LiteralPath $PSCommandPath -ErrorAction Stop } catch { $curSig = $null }
+        if ($curSig -and $curSig.Status -eq 'Valid' -and $curSig.SignerCertificate) {
+            $newSig = Get-AuthenticodeSignature -LiteralPath $stagedScript -ErrorAction SilentlyContinue
+            if (-not $newSig -or $newSig.Status -ne 'Valid' -or -not $newSig.SignerCertificate -or $newSig.SignerCertificate.Thumbprint -ne $curSig.SignerCertificate.Thumbprint) {
+                throw (T "UpdSignatureMismatch")
+            }
         }
 
         # Stop active recordings/logcat BEFORE launching updater so Close-AppCleanly releases the Mutex immediately
@@ -4188,11 +4906,13 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
 
         Close-AppCleanly
     } catch {
+        $updErr = $_.Exception.Message
+        Write-AppLog "Self-update failed" $_
         if (Test-Path -LiteralPath $updRoot) { Remove-Item -LiteralPath $updRoot -Recurse -Force -ErrorAction SilentlyContinue }
         if ($wasRunning) { $timer.Start() }
         $ans = Invoke-WithPausedTimer {
             [System.Windows.Forms.MessageBox]::Show(
-                (T "UpdAutoFail" @($_.Exception.Message)),
+                (T "UpdAutoFail" @($updErr)),
                 (T "UpdTitle"),
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
                 [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -4231,7 +4951,7 @@ function Check-GitHubUpdates {
         $latestTag = ([string]$rel.tag_name).Trim()
         $cleanLatest = ($latestTag -replace '^v', '') -replace '[^0-9.].*$', ''
         $relName = if ($rel.name) { [string]$rel.name } else { $latestTag }
-        $htmlUrl = if ($rel.html_url) { [string]$rel.html_url } else { "https://github.com/$repo/releases" }
+        $htmlUrl = if ($rel.html_url -and ([string]$rel.html_url) -match '^https://github\.com/') { [string]$rel.html_url } else { "https://github.com/$repo/releases" }
 
         $isNewer = $false
         try {
@@ -4264,7 +4984,25 @@ function Check-GitHubUpdates {
                     )
                 }
                 if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-                    Invoke-SelfUpdate ([string]$chosenAsset.browser_download_url) ([string]$chosenAsset.name) $cleanLatest $htmlUrl
+                    $sha = Get-ReleaseAssetSha256 $rel $chosenAsset
+                    $go = $true
+                    if (-not $sha) {
+                        # No published checksum: integrity cannot be verified -> default answer is No
+                        $ansHash = Invoke-WithPausedTimer {
+                            [System.Windows.Forms.MessageBox]::Show(
+                                (T "UpdNoHash" @([string]$chosenAsset.name)),
+                                (T "UpdTitle"),
+                                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                                [System.Windows.Forms.MessageBoxIcon]::Warning,
+                                [System.Windows.Forms.MessageBoxDefaultButton]::Button2
+                            )
+                        }
+                        if ($ansHash -ne [System.Windows.Forms.DialogResult]::Yes) {
+                            $go = $false
+                            Start-Process $htmlUrl
+                        }
+                    }
+                    if ($go) { Invoke-SelfUpdate ([string]$chosenAsset.browser_download_url) ([string]$chosenAsset.name) $cleanLatest $htmlUrl ([string]$sha) }
                 } elseif ($ans -eq [System.Windows.Forms.DialogResult]::No) {
                     Start-Process $htmlUrl
                 }
@@ -4292,6 +5030,7 @@ function Check-GitHubUpdates {
             } | Out-Null
         }
     } catch {
+        Write-AppLog "Update check" $_
         $statusCode = 0
         try { if ($_.Exception.Response -and $_.Exception.Response.StatusCode) { $statusCode = [int]$_.Exception.Response.StatusCode } } catch {}
         if ($statusCode -eq 404 -or $_.Exception.Message -match '\b404\b') {
@@ -4767,11 +5506,1925 @@ function Restart-AdbServer([bool]$showInfo = $true) {
     $notify.Icon = $iconWarning
     Set-TrayText (T "AdbRestartTray")
     $itemStatus.Text = T "AdbRestartStatus"
+    Stop-DeviceTracker
+    Stop-CrashWatcher
+    $script:TrackerLastStart = [DateTime]::MinValue
     Invoke-Adb "kill-server" 3000 | Out-Null
     Start-Sleep -Milliseconds 1000
     Invoke-Adb "start-server" 5000 | Out-Null
     if ($showInfo) {
         Show-Balloon "ADB Monitor" (T "AdbRestartDone") ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+}
+
+# ======================================================================
+#  v2.7 extensions
+# ======================================================================
+
+# --- Generic external tool runner (bounded wait, never blocks forever) ---
+function Invoke-ToolCapture([string]$exe, [string]$arguments, [int]$timeoutMs = 15000, [string]$workDir = "") {
+    $res = @{ ExitCode = $null; Text = ""; TimedOut = $false }
+    $p = $null
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe
+        $psi.Arguments = $arguments
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+        if ($workDir) { $psi.WorkingDirectory = $workDir }
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if ($p.WaitForExit($timeoutMs)) {
+            $res.ExitCode = $p.ExitCode
+        } else {
+            $res.TimedOut = $true
+            try { $p.Kill() } catch {}
+        }
+        $res.Text = ((Get-TaskText $outTask 2000) + "`n" + (Get-TaskText $errTask 1000)).Trim()
+    } catch {
+        $res.Text = $_.Exception.Message
+        Write-AppLog "Invoke-ToolCapture $exe" $_
+    } finally {
+        if ($p) { try { $p.Dispose() } catch {} }
+    }
+    return $res
+}
+
+function Start-HiddenTool([string]$exe, [string]$arguments, [string]$workDir = "") {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.WorkingDirectory = if ($workDir) { $workDir } else { Split-Path -Parent $exe }
+    if ($script:AdbPath) { $psi.EnvironmentVariables["ADB"] = $script:AdbPath }
+    return [System.Diagnostics.Process]::Start($psi)
+}
+
+function Stop-ToolProcess($p) {
+    if (-not $p) { return }
+    try { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(3000) | Out-Null } } catch {}
+    try { $p.Dispose() } catch {}
+}
+
+# --- Optional tools: aapt2, bundletool (+ Java), gnirehtet ---
+function Find-OptionalTool([string]$configFile, [string[]]$candidates, [string]$cmdName) {
+    if ($configFile -and (Test-Path -LiteralPath $configFile)) {
+        $saved = ([string](Get-Content -LiteralPath $configFile -First 1 -Encoding UTF8)).Trim()
+        if ($saved) {
+            if (-not [System.IO.Path]::IsPathRooted($saved)) { $saved = Join-Path $PSScriptRoot $saved }
+            if (Test-Path -LiteralPath $saved) { return $saved }
+        }
+    }
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+    }
+    if ($cmdName) {
+        $cmd = Get-Command $cmdName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd) { return $cmd.Source }
+    }
+    return $null
+}
+
+function Get-SdkBuildToolsDirs {
+    $dirs = @()
+    foreach ($sr in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA "Android\Sdk"))) {
+        if (-not $sr) { continue }
+        $bt = Join-Path $sr "build-tools"
+        if (Test-Path -LiteralPath $bt) {
+            $dirs += @(Get-ChildItem -LiteralPath $bt -Directory -ErrorAction SilentlyContinue | Sort-Object {
+                try { ConvertTo-Version4 ($_.Name -replace '[^0-9.].*$', '') } catch { [version]"0.0.0.0" }
+            } -Descending | ForEach-Object { $_.FullName })
+        }
+    }
+    return $dirs
+}
+
+function Find-Aapt2 {
+    if ($script:Aapt2Path -and (Test-Path -LiteralPath $script:Aapt2Path)) { return $true }
+    $cands = @((Join-Path $PSScriptRoot "tools\aapt2\aapt2.exe"), (Join-Path $PSScriptRoot "tools\aapt2.exe"))
+    foreach ($d in (Get-SdkBuildToolsDirs)) { $cands += (Join-Path $d "aapt2.exe") }
+    $script:Aapt2Path = Find-OptionalTool $script:Aapt2ConfigFile $cands "aapt2"
+    return [bool]$script:Aapt2Path
+}
+
+function Find-Bundletool {
+    if ($script:BundletoolPath -and (Test-Path -LiteralPath $script:BundletoolPath)) { return $true }
+    $cands = @()
+    foreach ($dir in @((Join-Path $PSScriptRoot "tools\bundletool"), (Join-Path $PSScriptRoot "tools"))) {
+        if (Test-Path -LiteralPath $dir) {
+            $cands += @(Get-ChildItem -LiteralPath $dir -Filter "bundletool*.jar" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName })
+        }
+    }
+    $script:BundletoolPath = Find-OptionalTool $script:BundletoolConfigFile $cands ""
+    return [bool]$script:BundletoolPath
+}
+
+function Find-Java {
+    if ($script:JavaPath -and (Test-Path -LiteralPath $script:JavaPath)) { return $true }
+    $cands = @(
+        (Join-Path $PSScriptRoot "tools\jre\bin\java.exe"),
+        (Join-Path $PSScriptRoot "tools\java\bin\java.exe")
+    )
+    if ($env:JAVA_HOME) { $cands += (Join-Path $env:JAVA_HOME "bin\java.exe") }
+    if ($env:ProgramFiles) { $cands += (Join-Path $env:ProgramFiles "Android\Android Studio\jbr\bin\java.exe") }
+    $script:JavaPath = Find-OptionalTool "" $cands "java"
+    return [bool]$script:JavaPath
+}
+
+function Find-Gnirehtet {
+    if ($script:GnirehtetPath -and (Test-Path -LiteralPath $script:GnirehtetPath)) { return $true }
+    $cands = @(
+        (Join-Path $PSScriptRoot "tools\gnirehtet\gnirehtet.exe"),
+        (Join-Path $PSScriptRoot "tools\gnirehtet.exe"),
+        (Join-Path $env:USERPROFILE "Downloads\gnirehtet-rust-win64\gnirehtet.exe")
+    )
+    $script:GnirehtetPath = Find-OptionalTool $script:GnirehtetConfigFile $cands "gnirehtet"
+    return [bool]$script:GnirehtetPath
+}
+
+# --- Diagnostics report (versions, paths, devices, config without secrets, recent log) ---
+function Get-ToolVersionLine([string]$exe, [string]$arguments) {
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { return "-" }
+    $r = Invoke-ToolCapture $exe $arguments 6000
+    $first = @(($r.Text -split "`r?`n") | Where-Object { $_.Trim() }) | Select-Object -First 1
+    if ($first) { return ([string]$first).Trim() }
+    return "?"
+}
+
+function Save-Diagnostics {
+    try {
+        Find-Scrcpy $false | Out-Null
+        Find-Ffmpeg $false | Out-Null
+        Find-Aapt2 | Out-Null
+        Find-Bundletool | Out-Null
+        Find-Java | Out-Null
+        Find-Gnirehtet | Out-Null
+        $sb = New-Object System.Text.StringBuilder
+        [void]$sb.AppendLine("ADB Monitor v$($script:AppVersion) - $(T 'DiagTitle')")
+        [void]$sb.AppendLine("Date       : " + (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"))
+        [void]$sb.AppendLine("Windows    : " + [System.Environment]::OSVersion.VersionString + " (" + $(if ([Environment]::Is64BitOperatingSystem) { "x64" } else { "x86" }) + ")")
+        [void]$sb.AppendLine("PowerShell : " + $PSVersionTable.PSVersion.ToString())
+        [void]$sb.AppendLine("Portable   : " + $script:IsPortable)
+        [void]$sb.AppendLine("Folder     : " + $PSScriptRoot)
+        [void]$sb.AppendLine("Language   : " + $script:Lang)
+        [void]$sb.AppendLine("")
+        [void]$sb.AppendLine("adb        : $($script:AdbPath) | " + (Get-ToolVersionLine $script:AdbPath "version"))
+        [void]$sb.AppendLine("scrcpy     : $($script:ScrcpyPath) | " + (Get-ToolVersionLine $script:ScrcpyPath "--version"))
+        [void]$sb.AppendLine("ffmpeg     : $($script:FfmpegPath) | " + (Get-ToolVersionLine $script:FfmpegPath "-hide_banner -version"))
+        [void]$sb.AppendLine("aapt2      : $($script:Aapt2Path) | " + (Get-ToolVersionLine $script:Aapt2Path "version"))
+        [void]$sb.AppendLine("bundletool : $($script:BundletoolPath)")
+        [void]$sb.AppendLine("java       : $($script:JavaPath) | " + (Get-ToolVersionLine $script:JavaPath "-version"))
+        [void]$sb.AppendLine("gnirehtet  : $($script:GnirehtetPath)")
+        [void]$sb.AppendLine("")
+        [void]$sb.AppendLine("--- adb devices -l ---")
+        [void]$sb.AppendLine((Invoke-Adb "devices -l" 4000))
+        [void]$sb.AppendLine("")
+        [void]$sb.AppendLine("--- adb_monitor_config.txt (secrets hidden) ---")
+        if (Test-Path -LiteralPath $script:MonitorConfigFile) {
+            foreach ($ln in @(Get-Content -LiteralPath $script:MonitorConfigFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                if ($ln -match '^\s*(PlugTokenEnc|ChargeCutoffHook|PlugHost)\s*=\s*\S') { $ln = $matches[1] + "=<hidden>" }
+                [void]$sb.AppendLine($ln)
+            }
+        }
+        [void]$sb.AppendLine("")
+        [void]$sb.AppendLine("--- adb_monitor_debug.log (last 300 lines) ---")
+        $lp = Get-AppLogPath
+        if (Test-Path -LiteralPath $lp) {
+            foreach ($ln in @(Get-Content -LiteralPath $lp -Encoding UTF8 -Tail 300 -ErrorAction SilentlyContinue)) { [void]$sb.AppendLine($ln) }
+        } else {
+            [void]$sb.AppendLine("(empty)")
+        }
+        $file = Join-Path (Get-LogDirectory) ("Diagnostics_ADBMonitor_" + (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss") + ".txt")
+        [System.IO.File]::WriteAllText($file, $sb.ToString(), (New-Object System.Text.UTF8Encoding($true)))
+        Show-Balloon (T "DiagTitle") (T "DiagSaved" @((Split-Path $file -Leaf))) ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-SavedLogInExplorer $file
+    } catch {
+        Write-AppLog "Save-Diagnostics" $_
+        Show-Balloon (T "DiagTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
+# --- Event-driven device detection: "adb track-devices" instead of blind 3 s polling ---
+function Stop-DeviceTracker {
+    $p = $script:TrackerProc
+    $script:TrackerProc = $null
+    Stop-ToolProcess $p
+    foreach ($f in @($script:TrackerOut, $script:TrackerErr)) {
+        if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
+    $script:TrackerOut = $null
+    $script:TrackerErr = $null
+    $script:TrackerProven = $false
+}
+
+function Start-DeviceTracker {
+    if ($script:OtgProcess -or $script:ExitRequested -or -not $script:AdbPath) { return }
+    if ($script:TrackerProc -and -not $script:TrackerProc.HasExited) { return }
+    if (((Get-Date) - $script:TrackerLastStart).TotalSeconds -lt 10) { return }
+    Stop-DeviceTracker
+    $script:TrackerLastStart = Get-Date
+    try {
+        $id = [guid]::NewGuid().ToString("N")
+        $script:TrackerOut = Join-Path $env:TEMP "adb_monitor_track_$id.out"
+        $script:TrackerErr = Join-Path $env:TEMP "adb_monitor_track_$id.err"
+        $script:TrackerLen = -1
+        $script:TrackerProc = Start-Process -FilePath $script:AdbPath -ArgumentList "track-devices" -RedirectStandardOutput $script:TrackerOut -RedirectStandardError $script:TrackerErr -WindowStyle Hidden -PassThru
+        if ($script:TrackerProc) { $null = $script:TrackerProc.Handle }
+    } catch {
+        Write-AppLog "Start-DeviceTracker" $_
+        $script:TrackerProc = $null
+    }
+}
+
+function Update-DeviceTracker {
+    if ($script:OtgProcess -or $script:ExitRequested) { return }
+    $alive = ($script:TrackerProc -and -not $script:TrackerProc.HasExited)
+    if (-not $alive) {
+        Start-DeviceTracker
+        $alive = ($script:TrackerProc -and -not $script:TrackerProc.HasExited)
+    }
+    $len = -1
+    if ($alive -and $script:TrackerOut) {
+        try { $len = (New-Object System.IO.FileInfo($script:TrackerOut)).Length } catch { $len = -1 }
+        # adb prints the current list right away: output proves the tracker really works
+        if ($len -gt 0) { $script:TrackerProven = $true }
+    }
+    if ($timer) {
+        $wanted = if ($alive -and $script:TrackerProven) { 10000 } else { 3000 }
+        if ($timer.Interval -ne $wanted) { $timer.Interval = $wanted }
+    }
+    if ($len -ge 0 -and $len -ne $script:TrackerLen) {
+        $first = ($script:TrackerLen -lt 0)
+        $script:TrackerLen = $len
+        # Only when the main timer runs (no modal dialog open): same rule as the regular polling
+        if (-not $first -and $timer -and $timer.Enabled -and -not $script:IsUpdating) {
+            Update-AdbStatus $false
+        }
+    }
+}
+
+# --- APK / split APK / APKS / XAPK / APKM / AAB installation ---
+function Get-PackageFileKind([string]$path) {
+    $ext = [System.IO.Path]::GetExtension([string]$path).ToLowerInvariant()
+    if ($ext -eq ".apk") { return "apk" }
+    if ($ext -eq ".apks" -or $ext -eq ".xapk" -or $ext -eq ".apkm") { return "container" }
+    if ($ext -eq ".aab") { return "aab" }
+    return ""
+}
+
+function Test-SplitApkSet([string[]]$apkFiles) {
+    # Several .apk files that look like parts of ONE app (base.apk + split_*.apk / config.*.apk)
+    if (@($apkFiles).Count -lt 2) { return $false }
+    foreach ($f in $apkFiles) {
+        if ((Split-Path $f -Leaf) -match '(?i)^(base|split_.+|config\..+|.+\.config\..+)\.apk$') { return $true }
+    }
+    return $false
+}
+
+function Expand-ApkContainer([string]$path) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $dir = Join-Path $env:TEMP ("adb_monitor_apks_" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $apks = New-Object System.Collections.Generic.List[string]
+    $obbs = New-Object System.Collections.Generic.List[object]
+    $hasToc = $false
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        foreach ($e in $zip.Entries) {
+            if (-not $e.Name) { continue }
+            if ($e.FullName -ieq "toc.pb") { $hasToc = $true; continue }
+            $isApk = ($e.Name -match '(?i)\.apk$')
+            $obbPkg = $null
+            if ($e.FullName -match '(?i)(?:^|/)Android/obb/([A-Za-z0-9_.]+)/([^/]+\.obb)$') { $obbPkg = $matches[1] }
+            if (-not $isApk -and -not $obbPkg) { continue }
+            # Zip-slip safe: every entry is flattened to one file name inside our own temp folder
+            $safe = ($e.FullName -replace '[\\/:*?"<>|]', '_')
+            $dst = Join-Path $dir $safe
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dst, $true)
+            if ($isApk) { $apks.Add($dst) } else { $obbs.Add(@{ Local = $dst; Pkg = $obbPkg; Name = $e.Name }) }
+        }
+    } finally {
+        $zip.Dispose()
+    }
+    return @{ Dir = $dir; Apks = @($apks); Obbs = @($obbs); HasToc = $hasToc }
+}
+
+function ConvertFrom-AaptBadging([string]$text) {
+    $info = @{ Package = ""; VersionName = ""; VersionCode = ""; Label = ""; MinSdk = ""; TargetSdk = ""; Icon = ""; Permissions = @(); Abis = "" }
+    $iconDensity = -1
+    $altLabel = ""
+    foreach ($raw in ([string]$text -split "`r?`n")) {
+        $ln = $raw.Trim()
+        if ($ln -match "^package: name='([^']*)'") {
+            $info.Package = $matches[1]
+            if ($ln -match "versionCode='([^']*)'") { $info.VersionCode = $matches[1] }
+            if ($ln -match "versionName='([^']*)'") { $info.VersionName = $matches[1] }
+        } elseif ($ln -match "^(?:minSdkVersion|sdkVersion):'([^']*)'") {
+            $info.MinSdk = $matches[1]
+        } elseif ($ln -match "^targetSdkVersion:'([^']*)'") {
+            $info.TargetSdk = $matches[1]
+        } elseif ($ln -match "^application-label:'([^']*)'") {
+            $info.Label = $matches[1]
+        } elseif ($ln -match "^application-label-[A-Za-z_-]+:'([^']*)'") {
+            if (-not $altLabel) { $altLabel = $matches[1] }
+        } elseif ($ln -match "^application-icon-(\d+):'([^']*)'") {
+            $d = [int]$matches[1]
+            if ($d -gt $iconDensity) { $iconDensity = $d; $info.Icon = $matches[2] }
+        } elseif ($ln -match "^application: label='([^']*)' icon='([^']*)'") {
+            if (-not $info.Label) { $info.Label = $matches[1] }
+            if (-not $info.Icon) { $info.Icon = $matches[2] }
+        } elseif ($ln -match "^uses-permission(?:-sdk-23)?: name='([^']*)'") {
+            if ($info.Permissions -notcontains $matches[1]) { $info.Permissions += $matches[1] }
+        } elseif ($ln -match "^native-code: (.+)$") {
+            $info.Abis = ($matches[1] -replace "'", "").Trim()
+        }
+    }
+    if (-not $info.Label) { $info.Label = $altLabel }
+    return $info
+}
+
+function Get-ApkInfo([string]$apk) {
+    if (-not (Find-Aapt2)) { return $null }
+    $r = Invoke-ToolCapture $script:Aapt2Path "dump badging `"$apk`"" 20000
+    if ($r.TimedOut -or -not $r.Text) { return $null }
+    $info = ConvertFrom-AaptBadging $r.Text
+    if (-not $info.Package) { return $null }
+    return $info
+}
+
+function Get-ApkIconImage([string]$apk, [string]$iconEntry) {
+    if (-not $iconEntry -or $iconEntry -notmatch '(?i)\.png$') { return $null }
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($apk)
+        try {
+            $entry = $zip.GetEntry($iconEntry)
+            if (-not $entry) { return $null }
+            $s = $entry.Open()
+            $ms = New-Object System.IO.MemoryStream
+            try { $s.CopyTo($ms) } finally { $s.Dispose() }
+            $ms.Position = 0
+            $img = [System.Drawing.Image]::FromStream($ms)
+            $copy = New-Object System.Drawing.Bitmap($img)
+            $img.Dispose(); $ms.Dispose()
+            return $copy
+        } finally {
+            $zip.Dispose()
+        }
+    } catch {
+        return $null
+    }
+}
+
+function Confirm-ApkInstall([string]$apk, [string]$displayName, [int]$partCount = 1) {
+    # Without aapt2 the install goes ahead as before (the tool is optional)
+    $info = Get-ApkInfo $apk
+    if (-not $info) { return $true }
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = T "ApkInfoTitle" @($displayName)
+    $form.Size = New-Object System.Drawing.Size(560, 470)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.TopMost = $true
+
+    $pic = New-Object System.Windows.Forms.PictureBox
+    $pic.Location = New-Object System.Drawing.Point(14, 14)
+    $pic.Size = New-Object System.Drawing.Size(72, 72)
+    $pic.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::Zoom
+    $pic.Image = Get-ApkIconImage $apk $info.Icon
+    $form.Controls.Add($pic)
+
+    $devSdk = if ($script:DeviceCaps) { [int]$script:DeviceCaps.Sdk } else { 0 }
+    $minSdk = 0
+    [void][int]::TryParse([string]$info.MinSdk, [ref]$minSdk)
+    $lines = @(
+        (T "ApkInfoName" @($info.Label)),
+        (T "ApkInfoPkg" @($info.Package)),
+        (T "ApkInfoVer" @($info.VersionName, $info.VersionCode)),
+        (T "ApkInfoSdk" @($info.MinSdk, $info.TargetSdk)),
+        (T "ApkInfoAbi" @($(if ($info.Abis) { $info.Abis } else { "-" }))),
+        (T "ApkInfoParts" @($partCount))
+    )
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Location = New-Object System.Drawing.Point(98, 14)
+    $lbl.Size = New-Object System.Drawing.Size(436, 110)
+    $lbl.Text = ($lines -join "`r`n")
+    $form.Controls.Add($lbl)
+
+    $lblWarn = New-Object System.Windows.Forms.Label
+    $lblWarn.Location = New-Object System.Drawing.Point(14, 128)
+    $lblWarn.Size = New-Object System.Drawing.Size(520, 34)
+    $lblWarn.ForeColor = [System.Drawing.Color]::Firebrick
+    if ($devSdk -gt 0 -and $minSdk -gt 0 -and $devSdk -lt $minSdk) { $lblWarn.Text = T "ApkInfoTooNew" @($minSdk, $devSdk) }
+    $form.Controls.Add($lblWarn)
+
+    $lblPerm = New-Object System.Windows.Forms.Label
+    $lblPerm.Location = New-Object System.Drawing.Point(14, 164)
+    $lblPerm.Size = New-Object System.Drawing.Size(520, 18)
+    $lblPerm.Text = T "ApkInfoPerms" @(@($info.Permissions).Count)
+    $form.Controls.Add($lblPerm)
+
+    $tbPerm = New-Object System.Windows.Forms.TextBox
+    $tbPerm.Multiline = $true
+    $tbPerm.ReadOnly = $true
+    $tbPerm.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+    $tbPerm.Location = New-Object System.Drawing.Point(14, 184)
+    $tbPerm.Size = New-Object System.Drawing.Size(520, 190)
+    $tbPerm.Text = (@($info.Permissions) -join "`r`n")
+    $form.Controls.Add($tbPerm)
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.Text = T "ApkInfoInstall"
+    $btnOk.Location = New-Object System.Drawing.Point(318, 388)
+    $btnOk.Size = New-Object System.Drawing.Size(110, 30)
+    $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.Controls.Add($btnOk)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = T "BtnCancel"
+    $btnCancel.Location = New-Object System.Drawing.Point(434, 388)
+    $btnCancel.Size = New-Object System.Drawing.Size(100, 30)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.Controls.Add($btnCancel)
+
+    $form.AcceptButton = $btnOk
+    $form.CancelButton = $btnCancel
+    try {
+        $res = Invoke-WithPausedTimer { $form.ShowDialog() }
+        return ($res -eq [System.Windows.Forms.DialogResult]::OK)
+    } finally {
+        if ($pic.Image) { $pic.Image.Dispose() }
+        $form.Dispose()
+    }
+}
+
+function Remove-TempDirSafe([string]$dir) {
+    # Only our own temp folders may ever be deleted recursively
+    if ($dir -and $dir.StartsWith($env:TEMP, [System.StringComparison]::OrdinalIgnoreCase) -and (Split-Path $dir -Leaf) -like "adb_monitor_*" -and (Test-Path -LiteralPath $dir)) {
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Start-ApkInstallJob([string]$serial, [string[]]$apks, $obbs, [string]$tempDir, [string]$displayName) {
+    $apks = @($apks)
+    $base = $apks | Where-Object { (Split-Path $_ -Leaf) -match '(?i)base' } | Select-Object -First 1
+    if (-not $base) { $base = $apks | Sort-Object { (Get-Item -LiteralPath $_).Length } -Descending | Select-Object -First 1 }
+    if (-not (Confirm-ApkInstall $base $displayName $apks.Count)) {
+        Remove-TempDirSafe $tempDir
+        return
+    }
+    $quoted = ($apks | ForEach-Object { "`"$_`"" }) -join " "
+    $verb = if ($apks.Count -gt 1) { "install-multiple -r" } else { "install -r" }
+    $argList = @("-s `"$serial`" $verb $quoted")
+    foreach ($o in @($obbs)) {
+        if (-not $o) { continue }
+        $argList += "-s `"$serial`" shell mkdir -p /sdcard/Android/obb/$($o.Pkg)"
+        $argList += "-s `"$serial`" push `"$($o.Local)`" `"/sdcard/Android/obb/$($o.Pkg)/$($o.Name)`""
+    }
+    Start-AdbChain "apk" $argList @{ Name = $displayName; TempDir = $tempDir; Serial = $serial } "" $true | Out-Null
+    Show-Balloon (T "ApkTitle") (T "ApkInstalling" @($displayName)) ([System.Windows.Forms.ToolTipIcon]::Info)
+}
+
+function Start-BundletoolInstall([string]$serial, [string]$file, [bool]$isApks) {
+    $name = Split-Path $file -Leaf
+    if (-not (Find-Bundletool) -or -not (Find-Java)) {
+        Invoke-WithPausedTimer {
+            [System.Windows.Forms.MessageBox]::Show((T "BundletoolMissing" @($name)), (T "ApkTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        } | Out-Null
+        return
+    }
+    $jar = $script:BundletoolPath
+    $adbArg = "--adb=`"$($script:AdbPath)`" --device-id=`"$serial`""
+    $argList = @()
+    $tmpDir = ""
+    $apksPath = $file
+    if (-not $isApks) {
+        $tmpDir = Join-Path $env:TEMP ("adb_monitor_aab_" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+        $apksPath = Join-Path $tmpDir "app.apks"
+        $argList += "-jar `"$jar`" build-apks --bundle=`"$file`" --output=`"$apksPath`" --connected-device $adbArg --overwrite"
+    }
+    $argList += "-jar `"$jar`" install-apks --apks=`"$apksPath`" $adbArg"
+    Start-AdbChain "bundle" $argList @{ Name = $name; TempDir = $tmpDir } $script:JavaPath $true | Out-Null
+    Show-Balloon (T "ApkTitle") (T "ApkInstalling" @($name)) ([System.Windows.Forms.ToolTipIcon]::Info)
+}
+
+function Install-PackageFiles([string[]]$files) {
+    if (-not $script:ActiveSerial) {
+        Show-Balloon (T "ApkTitle") (T "NoAdbConnected") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $serial = $script:ActiveSerial
+    $files = @($files | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+    if ($files.Count -eq 0) { return }
+    $plain  = @($files | Where-Object { (Get-PackageFileKind $_) -eq "apk" })
+    $others = @($files | Where-Object { (Get-PackageFileKind $_) -ne "apk" -and (Get-PackageFileKind $_) -ne "" })
+
+    if ($plain.Count -gt 0) {
+        try {
+            if (Test-SplitApkSet $plain) {
+                Start-ApkInstallJob $serial $plain @() "" ((Split-Path $plain[0] -Leaf) + " (+" + ($plain.Count - 1) + ")")
+            } else {
+                foreach ($a in $plain) { Start-ApkInstallJob $serial @($a) @() "" (Split-Path $a -Leaf) }
+            }
+        } catch {
+            Write-AppLog "Install APK" $_
+            Show-Balloon (T "ApkErrTitle") (T "ApkErrBody" @("APK", $_.Exception.Message)) ([System.Windows.Forms.ToolTipIcon]::Error)
+        }
+    }
+    foreach ($f in $others) {
+        $name = Split-Path $f -Leaf
+        try {
+            if ((Get-PackageFileKind $f) -eq "aab") { Start-BundletoolInstall $serial $f $false; continue }
+            $c = Expand-ApkContainer $f
+            if ($c.HasToc) {
+                # bundletool .apks: contains splits for every device -> only bundletool can pick the right ones
+                Remove-TempDirSafe $c.Dir
+                Start-BundletoolInstall $serial $f $true
+                continue
+            }
+            if (@($c.Apks).Count -eq 0) {
+                Remove-TempDirSafe $c.Dir
+                Show-Balloon (T "ApkErrTitle") (T "ApkContainerEmpty" @($name)) ([System.Windows.Forms.ToolTipIcon]::Error)
+                continue
+            }
+            Start-ApkInstallJob $serial $c.Apks $c.Obbs $c.Dir $name
+        } catch {
+            Write-AppLog "Install container $name" $_
+            Show-Balloon (T "ApkErrTitle") (T "ApkErrBody" @($name, $_.Exception.Message)) ([System.Windows.Forms.ToolTipIcon]::Error)
+        }
+    }
+}
+
+# --- Drag & drop window: packages are installed, everything else goes to /sdcard/Download ---
+function Show-DropWindow {
+    if ($script:DropForm -and -not $script:DropForm.IsDisposed) {
+        $script:DropForm.Activate()
+        return
+    }
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = T "DropTitle"
+    $f.Size = New-Object System.Drawing.Size(400, 240)
+    $f.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $f.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedToolWindow
+    $f.TopMost = $true
+    $f.AllowDrop = $true
+
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $lbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lbl.Text = T "DropHint"
+    $lbl.AllowDrop = $true
+    $lbl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $f.Controls.Add($lbl)
+
+    # Handlers use only their own arguments and $script: state: this window is not modal
+    $onEnter = {
+        param($sender, $e)
+        if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) {
+            $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy
+        } else {
+            $e.Effect = [System.Windows.Forms.DragDropEffects]::None
+        }
+    }
+    $onDrop = {
+        param($sender, $e)
+        # Processed a moment later by the background timer, so Explorer is not blocked by our dialogs
+        $script:PendingDrop = @($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop))
+    }
+    $f.Add_DragEnter($onEnter)
+    $f.Add_DragDrop($onDrop)
+    $lbl.Add_DragEnter($onEnter)
+    $lbl.Add_DragDrop($onDrop)
+    $f.Add_FormClosed({ $script:DropForm = $null })
+    $script:DropForm = $f
+    $f.Show()
+}
+
+function Invoke-DroppedFiles([string[]]$paths) {
+    $paths = @($paths | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+    if ($paths.Count -eq 0) { return }
+    $pkgs = @($paths | Where-Object { (Test-Path -LiteralPath $_ -PathType Leaf) -and (Get-PackageFileKind $_) })
+    $rest = @($paths | Where-Object { $pkgs -notcontains $_ })
+    if ($pkgs.Count -gt 0) { Install-PackageFiles $pkgs }
+    if ($rest.Count -gt 0) { Push-FilesToPhone $rest }
+}
+
+# --- Live crash notifications (logcat -b crash, no root needed) ---
+function Get-CrashEventsFromText([string]$text) {
+    $events = New-Object System.Collections.Generic.List[object]
+    $cur = $null
+    foreach ($raw in ([string]$text -split "`r?`n")) {
+        $msg = $raw
+        # threadtime: "12-06 20:00:00.000  1234  1234 E AndroidRuntime: FATAL EXCEPTION: main"
+        if ($raw -match '^\d\d-\d\d\s+\S+\s+\d+\s+\d+\s+[VDIWEFA]\s+[^:]*?\s*:\s?(.*)$') { $msg = $matches[1] }
+        $msg = $msg.TrimEnd()
+        if ($msg -match '^FATAL EXCEPTION:') {
+            $cur = @{ Kind = "Java"; Package = ""; Summary = "" }
+            $events.Add($cur)
+            continue
+        }
+        if ($msg -match '^Fatal signal \d+ \((\w+)\).*?pid \d+ \(([^)]+)\)') {
+            $cur = @{ Kind = "Native"; Package = $matches[2]; Summary = $matches[1] }
+            $events.Add($cur)
+            continue
+        }
+        if ($msg -match '>>> (\S+) <<<') {
+            if (-not $cur -or $cur.Kind -ne "Native" -or ($cur.Package -and $cur.Package -ne $matches[1])) {
+                $cur = @{ Kind = "Native"; Package = $matches[1]; Summary = "" }
+                $events.Add($cur)
+            } elseif (-not $cur.Package) {
+                $cur.Package = $matches[1]
+            }
+            continue
+        }
+        if (-not $cur) { continue }
+        if ($cur.Kind -eq "Java") {
+            if (-not $cur.Package -and $msg -match '^Process: ([^,\s]+), PID') { $cur.Package = $matches[1]; continue }
+            if (-not $cur.Summary -and $msg -match '^([A-Za-z_][\w.$]*(?:Exception|Error)\b.*)$') {
+                $s = $matches[1]
+                if ($s.Length -gt 160) { $s = $s.Substring(0, 160) + "..." }
+                $cur.Summary = $s
+            }
+        } elseif ($cur.Kind -eq "Native" -and -not $cur.Summary -and $msg -match '^signal \d+ \((\w+)\)') {
+            $cur.Summary = $matches[1]
+        }
+    }
+    # One notification per app and kind
+    $seen = @{}
+    $out = @()
+    foreach ($ev in $events) {
+        if (-not $ev.Package) { continue }
+        $k = $ev.Kind + "|" + $ev.Package
+        if ($seen.ContainsKey($k)) { continue }
+        $seen[$k] = $true
+        $out += $ev
+    }
+    return $out
+}
+
+function Stop-CrashWatcher {
+    $p = $script:CrashProc
+    $script:CrashProc = $null
+    Stop-ToolProcess $p
+    foreach ($f in @($script:CrashOut, $script:CrashErr)) {
+        if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
+    $script:CrashOut = $null
+    $script:CrashErr = $null
+    $script:CrashBuffer = ""
+    $script:CrashSerial = $null
+}
+
+function Start-CrashWatcher([string]$serial) {
+    Stop-CrashWatcher
+    try {
+        $id = [guid]::NewGuid().ToString("N")
+        $script:CrashOut = Join-Path $env:TEMP "adb_monitor_crash_$id.out"
+        $script:CrashErr = Join-Path $env:TEMP "adb_monitor_crash_$id.err"
+        $script:CrashOffset = 0
+        $script:CrashSerial = $serial
+        $script:CrashStart = Get-Date
+        $script:CrashBuffer = ""
+        $script:CrashProc = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" logcat -b crash -v threadtime -T 1" -RedirectStandardOutput $script:CrashOut -RedirectStandardError $script:CrashErr -WindowStyle Hidden -PassThru
+        if ($script:CrashProc) { $null = $script:CrashProc.Handle }
+    } catch {
+        Write-AppLog "Start-CrashWatcher" $_
+        $script:CrashProc = $null
+    }
+}
+
+function Update-CrashWatcher {
+    $serial = $script:ActiveSerial
+    if (-not $script:CrashWatchEnabled -or -not $serial -or $script:OtgProcess) {
+        if ($script:CrashProc) { Stop-CrashWatcher }
+        return
+    }
+    $alive = ($script:CrashProc -and -not $script:CrashProc.HasExited)
+    if (-not $alive -or $script:CrashSerial -ne $serial) {
+        if (((Get-Date) - $script:CrashLastStart).TotalSeconds -lt 10) { return }
+        $script:CrashLastStart = Get-Date
+        Start-CrashWatcher $serial
+        return
+    }
+    $fi = New-Object System.IO.FileInfo($script:CrashOut)
+    if (-not $fi.Exists) { return }
+    # Skip what "-T 1" prints from the past during the first seconds
+    if (((Get-Date) - $script:CrashStart).TotalSeconds -lt 3) { $script:CrashOffset = $fi.Length; return }
+    if ($fi.Length -gt $script:CrashOffset) {
+        $fs = [System.IO.File]::Open($script:CrashOut, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            [void]$fs.Seek($script:CrashOffset, [System.IO.SeekOrigin]::Begin)
+            $len = [int][Math]::Min($fi.Length - $script:CrashOffset, 1MB)
+            $buf = New-Object byte[] $len
+            $read = $fs.Read($buf, 0, $len)
+            $script:CrashOffset += $read
+            $script:CrashBuffer += [System.Text.Encoding]::UTF8.GetString($buf, 0, $read)
+        } finally {
+            $fs.Dispose()
+        }
+        $script:CrashLastData = Get-Date
+        return
+    }
+    # A crash block is complete once nothing new arrived for ~1.5 s
+    if (-not $script:CrashBuffer -or ((Get-Date) - $script:CrashLastData).TotalSeconds -lt 1.4) { return }
+    $block = $script:CrashBuffer
+    $script:CrashBuffer = ""
+    $events = @(Get-CrashEventsFromText $block)
+    if ($events.Count -eq 0) { return }
+    try {
+        $safeModel = Get-SafeFileName $script:ActiveModel
+        $logFile = Join-Path (Get-LogDirectory) ("Crashes_${safeModel}_" + (Get-Date).ToString("yyyy-MM-dd") + ".txt")
+        $sep = "`r`n===== " + (Get-Date).ToString("yyyy-MM-dd HH:mm:ss") + " =====`r`n"
+        [System.IO.File]::AppendAllText($logFile, $sep + $block.TrimEnd() + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    } catch {
+        Write-AppLog "Crash log write" $_
+    }
+    foreach ($ev in $events) {
+        $last = $script:CrashLastByPkg[$ev.Package]
+        if ($last -and ((Get-Date) - $last).TotalSeconds -lt 15) { continue }
+        $script:CrashLastByPkg[$ev.Package] = Get-Date
+        $summary = if ($ev.Summary) { $ev.Summary } else { "-" }
+        Show-Balloon (T "CrashTitle" @($ev.Package)) (T "CrashBody" @($ev.Kind, $summary)) ([System.Windows.Forms.ToolTipIcon]::Warning)
+    }
+}
+
+# --- Logcat of one app (--pid, Android 7+) ---
+function Save-AppLogcat([string]$serial, [string]$pkg) {
+    if (-not $serial -or $pkg -notmatch '^[A-Za-z0-9_.]+$') { return }
+    if ($script:DeviceCaps -and $script:DeviceCaps.Sdk -gt 0 -and $script:DeviceCaps.Sdk -lt 24) {
+        Show-Balloon (T "AppLogTitle") (T "AppLogOldAndroid") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $pidOut = [string](Invoke-Adb "-s `"$serial`" shell pidof $pkg" 5000)
+    $pids = @($pidOut -split '\s+' | Where-Object { $_ -match '^\d+$' })
+    if ($pids.Count -eq 0) {
+        Show-Balloon (T "AppLogTitle") (T "AppLogNotRunning" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    try {
+        $text = Invoke-AdbUtf8 "-s `"$serial`" logcat -d -v threadtime --pid=$($pids[0])" 30000
+        $header = Get-DeviceLogHeader $serial ("Logcat: $pkg (PID $($pids[0]))")
+        $stamp = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
+        $file = Join-Path (Get-LogDirectory) ("Logcat_App_" + (Get-SafeFileName $pkg) + "_$stamp.txt")
+        [System.IO.File]::WriteAllText($file, $header + [string]$text, (New-Object System.Text.UTF8Encoding($true)))
+        Show-Balloon (T "AppLogTitle") (T "AppLogSaved" @((Split-Path $file -Leaf))) ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-SavedLogInExplorer $file
+    } catch {
+        Write-AppLog "Save-AppLogcat" $_
+        Show-Balloon (T "AppLogTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
+# --- Generic read-only report window ---
+function Show-TextReportDialog([string]$title, [string]$text) {
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = $title
+    $form.Size = New-Object System.Drawing.Size(640, 460)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.TopMost = $true
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Multiline = $true
+    $tb.ReadOnly = $true
+    $tb.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
+    $tb.WordWrap = $false
+    $tb.Font = New-Object System.Drawing.Font("Consolas", 9.5)
+    $tb.Location = New-Object System.Drawing.Point(12, 12)
+    $tb.Size = New-Object System.Drawing.Size(600, 360)
+    $tb.Anchor = "Top,Bottom,Left,Right"
+    $tb.Text = $text
+    $form.Controls.Add($tb)
+    $btnCopy = New-Object System.Windows.Forms.Button
+    $btnCopy.Text = T "BtnCopy"
+    $btnCopy.Location = New-Object System.Drawing.Point(366, 382)
+    $btnCopy.Size = New-Object System.Drawing.Size(150, 30)
+    $btnCopy.Anchor = "Bottom,Right"
+    $btnCopy.Add_Click({ [System.Windows.Forms.Clipboard]::SetText($tb.Text) })
+    $form.Controls.Add($btnCopy)
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = T "BtnClose"
+    $btnClose.Location = New-Object System.Drawing.Point(522, 382)
+    $btnClose.Size = New-Object System.Drawing.Size(90, 30)
+    $btnClose.Anchor = "Bottom,Right"
+    $btnClose.Add_Click({ $form.Close() })
+    $form.Controls.Add($btnClose)
+    $form.CancelButton = $btnClose
+    try {
+        Invoke-WithPausedTimer { [void]$form.ShowDialog() } | Out-Null
+    } finally {
+        $tb.Font.Dispose()
+        $form.Dispose()
+    }
+}
+
+# --- Battery health (cycles, design vs. current capacity) ---
+function ConvertFrom-BatteryHealth([string]$text) {
+    $r = @{ Level = ""; Status = ""; Health = ""; TempC = ""; VoltageMv = ""; Technology = ""; ChargeCounterMah = ""; Cycles = ""; FullMah = ""; DesignMah = ""; HealthPct = "" }
+    $healthMap = @{ "1" = "Unknown"; "2" = "Good"; "3" = "Overheat"; "4" = "Dead"; "5" = "Over voltage"; "6" = "Failure"; "7" = "Cold" }
+    $statusMap = @{ "1" = "Unknown"; "2" = "Charging"; "3" = "Discharging"; "4" = "Not charging"; "5" = "Full" }
+    $sysfs = @{}
+    foreach ($raw in ([string]$text -split "`r?`n")) {
+        $ln = $raw.Trim()
+        if ($ln -match '^SYSFS_(\w+?)_(\w+)=(.*)$') { $sysfs["$($matches[1])/$($matches[2])"] = $matches[3].Trim(); continue }
+        if ($ln -match '^level:\s*(\d+)') { $r.Level = $matches[1] } elseif ($ln -match '^status:\s*(\d+)') { $r.Status = if ($statusMap.ContainsKey($matches[1])) { $statusMap[$matches[1]] } else { $matches[1] } } elseif ($ln -match '^health:\s*(\d+)') { $r.Health = if ($healthMap.ContainsKey($matches[1])) { $healthMap[$matches[1]] } else { $matches[1] } } elseif ($ln -match '^temperature:\s*(-?\d+)') { $r.TempC = ("{0:N1}" -f ([double]$matches[1] / 10)) } elseif ($ln -match '^voltage:\s*(\d+)') { $r.VoltageMv = $matches[1] } elseif ($ln -match '^technology:\s*(.+)$') { $r.Technology = $matches[1] } elseif ($ln -match '^Charge counter:\s*(\d+)') { $r.ChargeCounterMah = [string][Math]::Round([double]$matches[1] / 1000) } elseif ($ln -match '(?i)^cycle[ _]?count:\s*(\d+)') { $r.Cycles = $matches[1] }
+    }
+    foreach ($d in @("battery", "bms")) {
+        if (-not $r.Cycles) {
+            foreach ($n in @("cycle_count", "battery_cycle")) {
+                $v = $sysfs["$d/$n"]
+                if ($v -match '^\d+$') { $r.Cycles = $v; break }
+            }
+        }
+        $full = $sysfs["$d/charge_full"]
+        $design = $sysfs["$d/charge_full_design"]
+        if (-not $r.FullMah -and $full -match '^\d+$' -and [double]$full -gt 0) { $r.FullMah = $full }
+        if (-not $r.DesignMah -and $design -match '^\d+$' -and [double]$design -gt 0) { $r.DesignMah = $design }
+    }
+    # sysfs reports uAh (values > 100000) or mAh
+    foreach ($k in @("FullMah", "DesignMah")) {
+        if ($r[$k] -and [double]$r[$k] -gt 100000) { $r[$k] = [string][Math]::Round([double]$r[$k] / 1000) }
+    }
+    if ($r.FullMah -and $r.DesignMah) {
+        $ratio = [double]$r.FullMah / [double]$r.DesignMah
+        if ($ratio -gt 0.3 -and $ratio -lt 1.3) { $r.HealthPct = [string][Math]::Round($ratio * 100) }
+    }
+    return $r
+}
+
+function Show-BatteryHealthDialog {
+    $serial = $script:ActiveSerial
+    if (-not $serial) {
+        Show-Balloon (T "BatHealthTitle") (T "NoAdbConnected") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $cmd = 'dumpsys battery; for d in battery bms; do for f in cycle_count battery_cycle charge_full charge_full_design; do v=$(cat /sys/class/power_supply/$d/$f 2>/dev/null) && echo SYSFS_${d}_$f=$v; done; done'
+    $out = Invoke-Adb "-s `"$serial`" shell `"$cmd`"" 8000
+    $h = ConvertFrom-BatteryHealth $out
+    $na = T "BatHealthNA"
+    $lines = @(
+        "$(T 'BatHealthModel')      : $($script:ActiveModel)",
+        "$(T 'BatHealthLevel')      : $(if ($h.Level) { $h.Level + ' %' } else { $na })",
+        "$(T 'BatHealthStatus')     : $(if ($h.Status) { $h.Status } else { $na })",
+        "$(T 'BatHealthState')      : $(if ($h.Health) { $h.Health } else { $na })",
+        "$(T 'BatHealthTemp')       : $(if ($h.TempC) { $h.TempC + ' C' } else { $na })",
+        "$(T 'BatHealthVolt')       : $(if ($h.VoltageMv) { $h.VoltageMv + ' mV' } else { $na })",
+        "$(T 'BatHealthTech')       : $(if ($h.Technology) { $h.Technology } else { $na })",
+        "$(T 'BatHealthCharge')     : $(if ($h.ChargeCounterMah) { $h.ChargeCounterMah + ' mAh' } else { $na })",
+        "",
+        "$(T 'BatHealthCycles')     : $(if ($h.Cycles) { $h.Cycles } else { $na })",
+        "$(T 'BatHealthFull')       : $(if ($h.FullMah) { $h.FullMah + ' mAh' } else { $na })",
+        "$(T 'BatHealthDesign')     : $(if ($h.DesignMah) { $h.DesignMah + ' mAh' } else { $na })",
+        "$(T 'BatHealthPct')        : $(if ($h.HealthPct) { $h.HealthPct + ' %' } else { $na })",
+        "",
+        (T "BatHealthNote")
+    )
+    Show-TextReportDialog (T "BatHealthTitle") ($lines -join "`r`n")
+}
+
+# --- Phone settings shortcuts (animations, dark mode, stay awake, DPI, resolution) ---
+function Invoke-PhoneSettingAction([string]$action) {
+    $serial = $script:ActiveSerial
+    if (-not $serial) {
+        Show-Balloon (T "PhoneSetTitle") (T "NoAdbConnected") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $s = "-s `"$serial`" shell"
+    $ok = $true
+    switch ($action) {
+        { $_ -in @("anim05", "anim1", "anim0") } {
+            $v = switch ($action) { "anim05" { "0.5" } "anim1" { "1" } default { "0" } }
+            foreach ($k in @("window_animation_scale", "transition_animation_scale", "animator_duration_scale")) {
+                Invoke-Adb "$s settings put global $k $v" 4000 | Out-Null
+            }
+        }
+        "darkon"  { $r = Invoke-Adb "$s cmd uimode night yes" 4000 $true; $ok = ($r -notmatch '(?i)error|unknown') }
+        "darkoff" { $r = Invoke-Adb "$s cmd uimode night no" 4000 $true; $ok = ($r -notmatch '(?i)error|unknown') }
+        "stayon"  { Invoke-Adb "$s settings put global stay_on_while_plugged_in 7" 4000 | Out-Null }
+        "stayoff" { Invoke-Adb "$s settings put global stay_on_while_plugged_in 0" 4000 | Out-Null }
+        "reset" {
+            Invoke-Adb "$s wm size reset" 4000 | Out-Null
+            Invoke-Adb "$s wm density reset" 4000 | Out-Null
+            foreach ($k in @("window_animation_scale", "transition_animation_scale", "animator_duration_scale")) {
+                Invoke-Adb "$s settings put global $k 1" 4000 | Out-Null
+            }
+        }
+        "density"    { Set-PhoneDisplayValue $serial "density"; return }
+        "resolution" { Set-PhoneDisplayValue $serial "size"; return }
+    }
+    if ($ok) {
+        Show-Balloon (T "PhoneSetTitle") (T "PhoneSetDone") ([System.Windows.Forms.ToolTipIcon]::Info)
+    } else {
+        Show-Balloon (T "PhoneSetTitle") (T "PhoneSetFail") ([System.Windows.Forms.ToolTipIcon]::Warning)
+    }
+}
+
+function Set-PhoneDisplayValue([string]$serial, [string]$what) {
+    $cur = [string](Invoke-Adb "-s `"$serial`" shell wm $what" 4000)
+    if ($what -eq "density") {
+        $phys = 0
+        if ($cur -match 'Physical density:\s*(\d+)') { $phys = [int]$matches[1] }
+        $now = if ($cur -match 'Override density:\s*(\d+)') { $matches[1] } else { [string]$phys }
+        $val = Show-CommandInputDialog (T "PhoneDpiTitle") (T "PhoneDpiPrompt" @($phys, $now)) $now
+        if ($null -eq $val) { return }
+        $n = 0
+        if (-not [int]::TryParse($val.Trim(), [ref]$n) -or $n -lt 120 -or $n -gt 800 -or ($phys -gt 0 -and ($n -lt [int]($phys * 0.5) -or $n -gt [int]($phys * 1.6)))) {
+            Show-Balloon (T "PhoneSetTitle") (T "PhoneValueInvalid") ([System.Windows.Forms.ToolTipIcon]::Warning)
+            return
+        }
+        Invoke-Adb "-s `"$serial`" shell wm density $n" 5000 | Out-Null
+    } else {
+        $pw = 0; $ph = 0
+        if ($cur -match 'Physical size:\s*(\d+)x(\d+)') { $pw = [int]$matches[1]; $ph = [int]$matches[2] }
+        $now = if ($cur -match 'Override size:\s*(\d+x\d+)') { $matches[1] } else { "${pw}x${ph}" }
+        $val = Show-CommandInputDialog (T "PhoneResTitle") (T "PhoneResPrompt" @("${pw}x${ph}", $now)) $now
+        if ($null -eq $val) { return }
+        if ($val.Trim() -notmatch '^(\d{3,4})x(\d{3,4})$') {
+            Show-Balloon (T "PhoneSetTitle") (T "PhoneValueInvalid") ([System.Windows.Forms.ToolTipIcon]::Warning)
+            return
+        }
+        $w = [int]$matches[1]; $h = [int]$matches[2]
+        # Never larger than the panel and never below half of it: the phone stays usable
+        if ($pw -le 0 -or $w -gt $pw -or $h -gt $ph -or $w -lt [int]($pw / 2) -or $h -lt [int]($ph / 2)) {
+            Show-Balloon (T "PhoneSetTitle") (T "PhoneValueInvalid") ([System.Windows.Forms.ToolTipIcon]::Warning)
+            return
+        }
+        Invoke-Adb "-s `"$serial`" shell wm size ${w}x${h}" 5000 | Out-Null
+    }
+    $keep = Invoke-WithPausedTimer {
+        [System.Windows.Forms.MessageBox]::Show((T "PhoneKeepPrompt"), (T "PhoneSetTitle"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    }
+    if ($keep -ne [System.Windows.Forms.DialogResult]::Yes) {
+        Invoke-Adb "-s `"$serial`" shell wm $what reset" 5000 | Out-Null
+        Show-Balloon (T "PhoneSetTitle") (T "PhoneReverted") ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+}
+
+# --- Runtime permissions of an app ---
+function ConvertFrom-RuntimePermissions([string]$text) {
+    $list = New-Object System.Collections.Generic.List[object]
+    $seen = @{}
+    $inSection = $false
+    $sectionIndent = 0
+    foreach ($raw in ([string]$text -split "`r?`n")) {
+        $indent = $raw.Length - $raw.TrimStart().Length
+        $t = $raw.Trim()
+        if ($t -eq "runtime permissions:") { $inSection = $true; $sectionIndent = $indent; continue }
+        if (-not $inSection) { continue }
+        if ($indent -gt $sectionIndent -and $t -match '^([A-Za-z0-9_.]+): granted=(true|false)') {
+            if (-not $seen.ContainsKey($matches[1])) {
+                $seen[$matches[1]] = $true
+                $list.Add(@{ Name = $matches[1]; Granted = ($matches[2] -eq "true") })
+            }
+        } else {
+            $inSection = $false
+        }
+    }
+    return @($list)
+}
+
+function Show-AppPermissionsDialog([string]$serial, [string]$pkg) {
+    if ($pkg -notmatch '^[A-Za-z0-9_.]+$') { return }
+    $perms = @(ConvertFrom-RuntimePermissions (Invoke-AdbUtf8 "-s `"$serial`" shell dumpsys package $pkg" 20000))
+    if ($perms.Count -eq 0) {
+        Show-Balloon (T "PermTitle") (T "PermNone" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Info)
+        return
+    }
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = T "PermDialogTitle" @($pkg)
+    $form.Size = New-Object System.Drawing.Size(560, 480)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.TopMost = $true
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Location = New-Object System.Drawing.Point(12, 10)
+    $lbl.Size = New-Object System.Drawing.Size(520, 34)
+    $lbl.Text = T "PermHint"
+    $form.Controls.Add($lbl)
+    $clb = New-Object System.Windows.Forms.CheckedListBox
+    $clb.Location = New-Object System.Drawing.Point(12, 46)
+    $clb.Size = New-Object System.Drawing.Size(520, 330)
+    $clb.CheckOnClick = $true
+    foreach ($p in $perms) { [void]$clb.Items.Add($p.Name, [bool]$p.Granted) }
+    $form.Controls.Add($clb)
+    $btnApply = New-Object System.Windows.Forms.Button
+    $btnApply.Text = T "PermApply"
+    $btnApply.Location = New-Object System.Drawing.Point(316, 390)
+    $btnApply.Size = New-Object System.Drawing.Size(110, 30)
+    $btnApply.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.Controls.Add($btnApply)
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = T "BtnCancel"
+    $btnCancel.Location = New-Object System.Drawing.Point(432, 390)
+    $btnCancel.Size = New-Object System.Drawing.Size(100, 30)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.Controls.Add($btnCancel)
+    $form.CancelButton = $btnCancel
+    $wanted = @{}
+    try {
+        $res = Invoke-WithPausedTimer { $form.ShowDialog() }
+        if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        for ($i = 0; $i -lt $clb.Items.Count; $i++) { $wanted[[string]$clb.Items[$i]] = $clb.GetItemChecked($i) }
+    } finally {
+        $form.Dispose()
+    }
+    $changed = 0
+    $failed = @()
+    foreach ($p in $perms) {
+        $want = [bool]$wanted[$p.Name]
+        if ($want -eq [bool]$p.Granted) { continue }
+        $verb = if ($want) { "grant" } else { "revoke" }
+        $r = [string](Invoke-Adb "-s `"$serial`" shell pm $verb $pkg $($p.Name)" 6000 $true)
+        if ($r -match '(?i)exception|error|not a changeable|unknown') { $failed += (($p.Name -replace '^android\.permission\.', '') + ": " + (($r -split "`r?`n")[0])) } else { $changed++ }
+    }
+    if ($failed.Count -gt 0) {
+        Show-Balloon (T "PermTitle") (T "PermPartial" @($changed, ($failed -join "; "))) ([System.Windows.Forms.ToolTipIcon]::Warning)
+    } else {
+        Show-Balloon (T "PermTitle") (T "PermDone" @($changed, $pkg)) ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+}
+
+# --- Battery optimization (Doze) exemption ---
+function Switch-DozeWhitelist([string]$serial, [string]$pkg) {
+    if ($pkg -notmatch '^[A-Za-z0-9_.]+$') { return }
+    $out = [string](Invoke-Adb "-s `"$serial`" shell dumpsys deviceidle whitelist" 6000)
+    $isUser = $false; $isSystem = $false
+    foreach ($ln in ($out -split "`r?`n")) {
+        $parts = $ln.Trim().Split(',')
+        if ($parts.Count -ge 2 -and $parts[1] -eq $pkg) {
+            if ($parts[0] -eq "user") { $isUser = $true } else { $isSystem = $true }
+        }
+    }
+    if ($isSystem -and -not $isUser) {
+        Show-Balloon (T "DozeTitle") (T "DozeSystem" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Info)
+        return
+    }
+    $q = if ($isUser) { T "DozeAskRemove" @($pkg) } else { T "DozeAskAdd" @($pkg) }
+    $ans = Invoke-WithPausedTimer { [System.Windows.Forms.MessageBox]::Show($q, (T "DozeTitle"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question) }
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $sign = if ($isUser) { "-" } else { "+" }
+    $r = [string](Invoke-Adb "-s `"$serial`" shell dumpsys deviceidle whitelist $sign$pkg" 6000 $true)
+    if ($r -match '(?i)^(Added|Removed)') {
+        Show-Balloon (T "DozeTitle") (T "DozeDone" @($r.Trim())) ([System.Windows.Forms.ToolTipIcon]::Info)
+    } else {
+        Show-Balloon (T "DozeTitle") (T "DozeFail" @($r.Trim())) ([System.Windows.Forms.ToolTipIcon]::Warning)
+    }
+}
+
+# --- Port forwarding (adb reverse / forward) ---
+function Show-PortForwardDialog {
+    $serial = $script:ActiveSerial
+    if (-not $serial) {
+        Show-Balloon (T "PortTitle") (T "NoAdbConnected") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = T "PortTitle"
+    $form.Size = New-Object System.Drawing.Size(560, 420)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+    $form.TopMost = $true
+
+    $lst = New-Object System.Windows.Forms.ListBox
+    $lst.Location = New-Object System.Drawing.Point(12, 12)
+    $lst.Size = New-Object System.Drawing.Size(520, 200)
+    $lst.Font = New-Object System.Drawing.Font("Consolas", 9.5)
+    $form.Controls.Add($lst)
+
+    $cmbType = New-Object System.Windows.Forms.ComboBox
+    $cmbType.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $cmbType.Location = New-Object System.Drawing.Point(12, 226)
+    $cmbType.Size = New-Object System.Drawing.Size(250, 24)
+    $cmbType.Items.AddRange(@((T "PortTypeReverse"), (T "PortTypeForward")))
+    $cmbType.SelectedIndex = 0
+    $form.Controls.Add($cmbType)
+
+    $lblP = New-Object System.Windows.Forms.Label
+    $lblP.Location = New-Object System.Drawing.Point(272, 229)
+    $lblP.Size = New-Object System.Drawing.Size(120, 20)
+    $lblP.Text = T "PortLblPorts"
+    $form.Controls.Add($lblP)
+
+    $tbPhone = New-Object System.Windows.Forms.TextBox
+    $tbPhone.Location = New-Object System.Drawing.Point(396, 226)
+    $tbPhone.Size = New-Object System.Drawing.Size(64, 24)
+    $tbPhone.Text = "8080"
+    $form.Controls.Add($tbPhone)
+
+    $tbPc = New-Object System.Windows.Forms.TextBox
+    $tbPc.Location = New-Object System.Drawing.Point(468, 226)
+    $tbPc.Size = New-Object System.Drawing.Size(64, 24)
+    $tbPc.Text = "8080"
+    $form.Controls.Add($tbPc)
+
+    $lblHint = New-Object System.Windows.Forms.Label
+    $lblHint.Location = New-Object System.Drawing.Point(12, 256)
+    $lblHint.Size = New-Object System.Drawing.Size(520, 48)
+    $lblHint.Text = T "PortHint"
+    $form.Controls.Add($lblHint)
+
+    $btnAdd = New-Object System.Windows.Forms.Button
+    $btnAdd.Text = T "PortBtnAdd"
+    $btnAdd.Location = New-Object System.Drawing.Point(12, 330)
+    $btnAdd.Size = New-Object System.Drawing.Size(130, 30)
+    $form.Controls.Add($btnAdd)
+
+    $btnRemove = New-Object System.Windows.Forms.Button
+    $btnRemove.Text = T "PortBtnRemove"
+    $btnRemove.Location = New-Object System.Drawing.Point(150, 330)
+    $btnRemove.Size = New-Object System.Drawing.Size(130, 30)
+    $form.Controls.Add($btnRemove)
+
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = T "BtnClose"
+    $btnClose.Location = New-Object System.Drawing.Point(432, 330)
+    $btnClose.Size = New-Object System.Drawing.Size(100, 30)
+    $btnClose.Add_Click({ $form.Close() })
+    $form.Controls.Add($btnClose)
+
+    $entries = New-Object System.Collections.Generic.List[object]
+    $reload = {
+        $entries.Clear()
+        $lst.Items.Clear()
+        foreach ($ln in ([string](Invoke-Adb "-s `"$serial`" reverse --list" 4000) -split "`r?`n")) {
+            if ($ln.Trim() -match '^\S+\s+(tcp:\d+)\s+(tcp:\d+)$') {
+                $entries.Add(@{ Type = "reverse"; Remote = $matches[1]; Local = $matches[2] })
+                [void]$lst.Items.Add((T "PortRowReverse" @($matches[1], $matches[2])))
+            }
+        }
+        foreach ($ln in ([string](Invoke-Adb "forward --list" 4000) -split "`r?`n")) {
+            $parts = $ln.Trim() -split '\s+'
+            if ($parts.Count -eq 3 -and $parts[0] -eq $serial -and $parts[1] -match '^tcp:\d+$') {
+                $entries.Add(@{ Type = "forward"; Local = $parts[1]; Remote = $parts[2] })
+                [void]$lst.Items.Add((T "PortRowForward" @($parts[1], $parts[2])))
+            }
+        }
+        if ($lst.Items.Count -eq 0) { [void]$lst.Items.Add((T "PortNone")) }
+    }
+
+    $btnAdd.Add_Click({
+        $pp = 0; $pc = 0
+        if (-not [int]::TryParse($tbPhone.Text.Trim(), [ref]$pp) -or -not [int]::TryParse($tbPc.Text.Trim(), [ref]$pc) -or $pp -lt 1 -or $pp -gt 65535 -or $pc -lt 1 -or $pc -gt 65535) {
+            [System.Windows.Forms.MessageBox]::Show((T "PortInvalid"), (T "PortTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $r = if ($cmbType.SelectedIndex -eq 0) {
+            Invoke-Adb "-s `"$serial`" reverse tcp:$pp tcp:$pc" 5000 $true
+        } else {
+            Invoke-Adb "-s `"$serial`" forward tcp:$pc tcp:$pp" 5000 $true
+        }
+        if ([string]$r -match '(?i)error|cannot|failed') {
+            [System.Windows.Forms.MessageBox]::Show([string]$r, (T "PortTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+        & $reload
+    })
+    $btnRemove.Add_Click({
+        $i = $lst.SelectedIndex
+        if ($i -lt 0 -or $i -ge $entries.Count) { return }
+        $e = $entries[$i]
+        if ($e.Type -eq "reverse") {
+            Invoke-Adb "-s `"$serial`" reverse --remove $($e.Remote)" 4000 | Out-Null
+        } else {
+            Invoke-Adb "-s `"$serial`" forward --remove $($e.Local)" 4000 | Out-Null
+        }
+        & $reload
+    })
+    $form.CancelButton = $btnClose
+    $form.Add_Shown({ & $reload })
+    try {
+        Invoke-WithPausedTimer { [void]$form.ShowDialog() } | Out-Null
+    } finally {
+        $lst.Font.Dispose()
+        $form.Dispose()
+    }
+}
+
+# --- OTA sideload (phone in Recovery -> "Apply update from ADB") ---
+function Start-OtaSideload {
+    $intro = Invoke-WithPausedTimer {
+        [System.Windows.Forms.MessageBox]::Show((T "SideloadIntro"), (T "SideloadTitle"), [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Information)
+    }
+    if ($intro -ne [System.Windows.Forms.DialogResult]::OK) { return }
+    $out = [string](Invoke-Adb "devices" 4000)
+    $ser = $null
+    foreach ($ln in ($out -split "`r?`n")) {
+        if ($ln.Trim() -match '^(\S+)\s+sideload$') { $ser = $matches[1]; break }
+    }
+    if (-not $ser) {
+        Invoke-WithPausedTimer {
+            [System.Windows.Forms.MessageBox]::Show((T "SideloadNoDevice"), (T "SideloadTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        } | Out-Null
+        return
+    }
+    $dlg = New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Title = T "SideloadPick"
+    $dlg.Filter = "OTA (*.zip)|*.zip"
+    $zip = $null
+    try {
+        $res = Invoke-WithPausedTimer { $dlg.ShowDialog() }
+        if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $zip = $dlg.FileName
+    } finally {
+        $dlg.Dispose()
+    }
+    $name = Split-Path $zip -Leaf
+    $size = Format-FileSize ((Get-Item -LiteralPath $zip).Length)
+    $ans = Invoke-WithPausedTimer {
+        [System.Windows.Forms.MessageBox]::Show((T "SideloadConfirm" @($name, $size, $ser)), (T "SideloadTitle"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    }
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    Start-AdbChain "sideload" @("-s `"$ser`" sideload `"$zip`"") @{ Name = $name } | Out-Null
+    Show-Balloon (T "SideloadTitle") (T "SideloadStarted" @($name)) ([System.Windows.Forms.ToolTipIcon]::Info)
+}
+
+# --- Package safety: never disable / uninstall / wipe packages that keep the phone working ---
+$script:CriticalPackages = @(
+    "android", "com.android.systemui", "com.android.settings", "com.android.phone", "com.android.shell",
+    "com.android.providers.settings", "com.android.providers.telephony", "com.android.providers.contacts",
+    "com.android.providers.media", "com.android.providers.media.module", "com.google.android.providers.media.module",
+    "com.android.providers.downloads", "com.android.packageinstaller", "com.google.android.packageinstaller",
+    "com.android.permissioncontroller", "com.google.android.permissioncontroller", "com.android.server.telecom",
+    "com.android.networkstack", "com.google.android.networkstack", "com.android.networkstack.tethering",
+    "com.google.android.networkstack.tethering", "com.android.externalstorage", "com.android.keychain",
+    "com.android.location.fused", "com.android.inputdevices", "com.android.ext.services", "com.google.android.ext.services",
+    "com.android.bluetooth", "com.android.se", "com.android.wifi.resources", "com.google.android.wifi.resources",
+    "com.samsung.android.kgclient", "com.samsung.android.knox.attestation", "com.android.localtransport",
+    "com.android.providers.blockednumber", "com.android.carrierconfig", "com.android.statementservice"
+)
+$script:WarnPackagePatterns = @(
+    "*launcher*", "*inputmethod*", "*keyboard*", "*honeyboard*", "com.google.android.gms*", "com.google.android.gsf*",
+    "com.android.vending", "*webview*", "com.android.mtp", "com.android.nfc", "com.android.providers.*",
+    "com.android.emergency", "*setupwizard*", "*.emergency*", "com.android.cellbroadcast*", "com.google.android.cellbroadcast*"
+)
+
+function Get-UadListPath { return (Join-Path (Get-AppDataDir) "uad_lists.json") }
+
+function ConvertTo-UadEntry($d) {
+    $e = @{ Removal = ""; List = ""; Description = "" }
+    if ($d.ContainsKey("removal"))     { $e.Removal = [string]$d["removal"] }
+    if ($d.ContainsKey("list"))        { $e.List = [string]$d["list"] }
+    if ($d.ContainsKey("description")) { $e.Description = [string]$d["description"] }
+    return $e
+}
+
+function ConvertFrom-UadJson([string]$json) {
+    Add-Type -AssemblyName System.Web.Extensions
+    $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $ser.MaxJsonLength = [int]::MaxValue
+    $obj = $ser.DeserializeObject($json)
+    $map = @{}
+    if ($obj -is [System.Collections.IDictionary]) {
+        foreach ($k in @($obj.Keys)) {
+            $v = $obj[$k]
+            if ($v -is [System.Collections.IDictionary]) { $map[[string]$k] = (ConvertTo-UadEntry $v) }
+        }
+    } elseif ($obj -is [object[]]) {
+        foreach ($v in $obj) {
+            if ($v -is [System.Collections.IDictionary] -and $v.ContainsKey("id")) { $map[[string]$v["id"]] = (ConvertTo-UadEntry $v) }
+        }
+    }
+    return $map
+}
+
+function Import-UadList {
+    if ($null -ne $script:UadList) { return ($script:UadList.Count -gt 0) }
+    $script:UadList = @{}
+    $path = Get-UadListPath
+    if (-not (Test-Path -LiteralPath $path)) { return $false }
+    try {
+        $script:UadList = ConvertFrom-UadJson ([System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8))
+    } catch {
+        Write-AppLog "Import-UadList" $_
+        $script:UadList = @{}
+    }
+    return ($script:UadList.Count -gt 0)
+}
+
+function Update-UadList {
+    $tmp = Join-Path $env:TEMP ("adb_monitor_uad_" + [guid]::NewGuid().ToString("N") + ".json")
+    Show-Balloon (T "UadTitle") (T "UadDownloading") ([System.Windows.Forms.ToolTipIcon]::Info)
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object System.Net.WebClient
+        $wc.Headers.Add("User-Agent", "ADB-Monitor/$($script:AppVersion)")
+        try {
+            $task = $wc.DownloadFileTaskAsync($script:UadListUrl, $tmp)
+            $start = Get-Date
+            while (-not $task.IsCompleted) {
+                [System.Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 80
+                if (((Get-Date) - $start).TotalSeconds -gt 120) { $wc.CancelAsync(); break }
+            }
+            try { $task.Wait(3000) | Out-Null } catch {}
+            if (-not $task.IsCompleted -or $task.IsFaulted -or $task.IsCanceled) {
+                $why = if ($task.Exception) { $task.Exception.GetBaseException().Message } else { "timeout" }
+                throw $why
+            }
+        } finally {
+            $wc.Dispose()
+        }
+        $map = ConvertFrom-UadJson ([System.IO.File]::ReadAllText($tmp, [System.Text.Encoding]::UTF8))
+        if ($map.Count -lt 100) { throw (T "UadInvalid") }
+        Copy-Item -LiteralPath $tmp -Destination (Get-UadListPath) -Force
+        $script:UadList = $map
+        Show-Balloon (T "UadTitle") (T "UadDone" @($map.Count)) ([System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        Write-AppLog "Update-UadList" $_
+        Show-Balloon (T "UadTitle") (T "UadFail" @($_.Exception.Message)) ([System.Windows.Forms.ToolTipIcon]::Error)
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Get-UadEntry([string]$pkg) {
+    if (-not (Import-UadList)) { return $null }
+    if ($script:UadList.ContainsKey($pkg)) { return $script:UadList[$pkg] }
+    return $null
+}
+
+function Get-PackageRisk([string]$pkg) {
+    if ($script:CriticalPackages -contains $pkg) { return @{ Level = "Blocked"; Reason = (T "RiskCritical") } }
+    $u = Get-UadEntry $pkg
+    if ($u) {
+        if ($u.Removal -eq "Unsafe") { return @{ Level = "Blocked"; Reason = (T "RiskUadUnsafe") } }
+        if ($u.Removal -eq "Expert") { return @{ Level = "Warn"; Reason = (T "RiskUadExpert") } }
+        if ($u.Removal -eq "Advanced") { return @{ Level = "Warn"; Reason = (T "RiskUadAdvanced") } }
+    }
+    foreach ($pat in $script:WarnPackagePatterns) {
+        if ($pkg -like $pat) { return @{ Level = "Warn"; Reason = (T "RiskImportant") } }
+    }
+    return @{ Level = "Ok"; Reason = "" }
+}
+
+function Confirm-PackageRisk([string]$pkg, [string]$actionLabel) {
+    # $true = the action may go on (after the normal confirmation)
+    $risk = Get-PackageRisk $pkg
+    if ($risk.Level -eq "Blocked") {
+        [System.Windows.Forms.MessageBox]::Show((T "RiskBlockedMsg" @($pkg, $actionLabel, $risk.Reason)), (T "AppMgrTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Stop) | Out-Null
+        return $false
+    }
+    if ($risk.Level -eq "Warn") {
+        $ans = [System.Windows.Forms.MessageBox]::Show((T "RiskWarnMsg" @($pkg, $actionLabel, $risk.Reason)), (T "AppMgrTitle"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+        return ($ans -eq [System.Windows.Forms.DialogResult]::Yes)
+    }
+    return $true
+}
+
+function Get-PackageInfoLine([string]$pkg) {
+    $u = Get-UadEntry $pkg
+    $risk = Get-PackageRisk $pkg
+    $txt = ""
+    if ($u) {
+        $desc = ([string]$u.Description -replace '\s+', ' ').Trim()
+        if ($desc.Length -gt 170) { $desc = $desc.Substring(0, 170) + "..." }
+        $txt = "UAD: $($u.Removal) ($($u.List)) - $desc"
+    } elseif ($null -ne $script:UadList -and $script:UadList.Count -gt 0) {
+        $txt = T "UadUnknownPkg"
+    } else {
+        $txt = T "UadNoList"
+    }
+    if ($risk.Level -eq "Blocked") { $txt = "[" + (T "RiskTagBlocked") + "] " + $txt } elseif ($risk.Level -eq "Warn") { $txt = "[" + (T "RiskTagWarn") + "] " + $txt }
+    return $txt
+}
+
+# --- scrcpy: version check, recording with audio, camera, separate app window, OTG ---
+function Get-ScrcpyVersion {
+    if (-not $script:ScrcpyPath) { return $null }
+    if ($script:ScrcpyVersionFor -eq $script:ScrcpyPath -and $script:ScrcpyVersion) { return $script:ScrcpyVersion }
+    $r = Invoke-ToolCapture $script:ScrcpyPath "--version" 8000
+    $v = $null
+    if ($r.Text -match 'scrcpy\s+v?(\d+\.\d+(?:\.\d+)?)') {
+        try { $v = ConvertTo-Version4 $matches[1] } catch {}
+    }
+    $script:ScrcpyVersion = $v
+    $script:ScrcpyVersionFor = $script:ScrcpyPath
+    return $v
+}
+
+function Test-ScrcpyAtLeast([string]$minVersion) {
+    $v = Get-ScrcpyVersion
+    if (-not $v) { return $true }   # unknown version: let scrcpy itself report problems
+    if ($v -ge (ConvertTo-Version4 $minVersion)) { return $true }
+    Show-Balloon (T "ScrcpyErrTitle") (T "ScrcpyTooOld" @($minVersion, ($v.ToString()))) ([System.Windows.Forms.ToolTipIcon]::Warning)
+    return $false
+}
+
+function Test-AndroidAtLeast([int]$sdk, [string]$label) {
+    if ($script:DeviceCaps -and $script:DeviceCaps.Sdk -gt 0 -and $script:DeviceCaps.Sdk -lt $sdk) {
+        Show-Balloon "scrcpy" (T "NeedAndroid" @($label)) ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return $false
+    }
+    return $true
+}
+
+function Start-ScrcpyExtra([string]$mode) {
+    if ($mode -eq "audiorec" -and $script:ScrcpyRecProcess) { Stop-ScrcpyRecording; return }
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "scrcpy" (T "NoAdbConnected") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    if (-not (Find-Scrcpy)) { return }
+    $serial = $script:ActiveSerial
+    try {
+        switch ($mode) {
+            "audiorec" {
+                if (-not (Test-ScrcpyAtLeast "2.0")) { return }
+                $v = Get-ScrcpyVersion
+                $noWin = if ($v -and $v -lt (ConvertTo-Version4 "2.5")) { "--no-display" } else { "--no-playback" }
+                $audio = if ($script:DeviceCaps -and $script:DeviceCaps.Sdk -gt 0 -and $script:DeviceCaps.Sdk -lt 30) { " --no-audio" } else { "" }
+                $safeModel = Get-SafeFileName $script:ActiveModel
+                $recPath = Join-Path ([Environment]::GetFolderPath("Desktop")) ("ScrcpyRec_${safeModel}_" + (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss") + ".mkv")
+                # MKV stays playable even when the recording is stopped abruptly
+                $script:ScrcpyRecProcess = Start-HiddenTool $script:ScrcpyPath "-s `"$serial`" $noWin --record=`"$recPath`" --record-format=mkv$audio"
+                $script:ScrcpyRecPath = $recPath
+                $itemScrcpyAudioRec.Text = T "MenuScrcpyAudioRecStop"
+                Show-Balloon (T "ScrcpyRecStartTitle") (T "ScrcpyAudioRecStarted" @((Split-Path $recPath -Leaf))) ([System.Windows.Forms.ToolTipIcon]::Info)
+            }
+            "camera" {
+                if (-not (Test-ScrcpyAtLeast "2.2") -or -not (Test-AndroidAtLeast 31 "Android 12")) { return }
+                $p = Start-HiddenTool $script:ScrcpyPath "-s `"$serial`" --video-source=camera --no-audio"
+                if ($p) { $p.Dispose() }
+            }
+            "newdisplay" {
+                if (-not (Test-ScrcpyAtLeast "3.0") -or -not (Test-AndroidAtLeast 29 "Android 10")) { return }
+                $pkg = Show-CommandInputDialog (T "ScrcpyNewDispTitle") (T "ScrcpyNewDispPrompt") ""
+                if ($null -eq $pkg) { return }
+                $pkg = $pkg.Trim()
+                $extra = ""
+                if ($pkg) {
+                    if ($pkg -notmatch '^[A-Za-z0-9_.]+$') {
+                        Show-Balloon "scrcpy" (T "PhoneValueInvalid") ([System.Windows.Forms.ToolTipIcon]::Warning)
+                        return
+                    }
+                    $extra = " --start-app=$pkg"
+                }
+                $p = Start-HiddenTool $script:ScrcpyPath "-s `"$serial`" --new-display$extra"
+                if ($p) { $p.Dispose() }
+            }
+            "otg" {
+                if (-not (Test-ScrcpyAtLeast "1.24")) { return }
+                if ($serial -like "*:*") {
+                    Show-Balloon "scrcpy OTG" (T "OtgUsbOnly") ([System.Windows.Forms.ToolTipIcon]::Warning)
+                    return
+                }
+                $ans = Invoke-WithPausedTimer {
+                    [System.Windows.Forms.MessageBox]::Show((T "OtgConfirm"), "scrcpy OTG", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                }
+                if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+                # OTG needs exclusive USB access: pause everything that talks to adb until scrcpy closes
+                Stop-DeviceTracker
+                Stop-CrashWatcher
+                Invoke-Adb "kill-server" 4000 | Out-Null
+                $script:OtgProcess = Start-HiddenTool $script:ScrcpyPath "--otg -s `"$serial`""
+                $notify.Icon = $iconWarning
+                Set-TrayText (T "OtgTray")
+                $itemStatus.Text = T "OtgTray"
+                Show-Balloon "scrcpy OTG" (T "OtgStarted") ([System.Windows.Forms.ToolTipIcon]::Info)
+            }
+        }
+    } catch {
+        Write-AppLog "Start-ScrcpyExtra $mode" $_
+        Show-Balloon (T "ScrcpyErrTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
+function Stop-ScrcpyRecording {
+    $p = $script:ScrcpyRecProcess
+    $path = $script:ScrcpyRecPath
+    $script:ScrcpyRecProcess = $null
+    $script:ScrcpyRecPath = $null
+    if ($itemScrcpyAudioRec) { $itemScrcpyAudioRec.Text = T "MenuScrcpyAudioRec" }
+    Stop-ToolProcess $p
+    if ($path -and (Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 1024) {
+        Show-Balloon (T "RecSavedTitle") (T "RecSavedBody" @((Split-Path $path -Leaf), (Format-FileSize ((Get-Item -LiteralPath $path).Length)))) ([System.Windows.Forms.ToolTipIcon]::Info)
+        Show-SavedLogInExplorer $path
+    } elseif ($path) {
+        Show-Balloon (T "ScrcpyErrTitle") (T "ScrcpyRecEmpty") ([System.Windows.Forms.ToolTipIcon]::Warning)
+    }
+}
+
+# --- gnirehtet: phone uses the PC's internet over USB (reverse tethering) ---
+function Switch-Gnirehtet {
+    if ($script:GnirehtetProcess) { Stop-Gnirehtet $true; return }
+    if (-not $script:ActiveSerial) {
+        Show-Balloon "gnirehtet" (T "NoAdbConnected") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    if (-not (Find-Gnirehtet)) {
+        $picked = Select-ExeManual (T "SelectGnirTitle") "gnirehtet.exe|gnirehtet.exe" $script:GnirehtetConfigFile
+        if (-not $picked) { return }
+        $script:GnirehtetPath = $picked
+    }
+    $dir = Split-Path -Parent $script:GnirehtetPath
+    if (-not (Test-Path -LiteralPath (Join-Path $dir "gnirehtet.apk"))) {
+        Show-Balloon "gnirehtet" (T "GnirNoApk") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
+    try {
+        $script:GnirehtetSerial = $script:ActiveSerial
+        $script:GnirehtetProcess = Start-HiddenTool $script:GnirehtetPath "run `"$($script:ActiveSerial)`"" $dir
+        $itemGnirehtet.Text = T "MenuGnirehtetStop"
+        Show-Balloon "gnirehtet" (T "GnirStarted") ([System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        Write-AppLog "gnirehtet start" $_
+        Show-Balloon "gnirehtet" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+        $script:GnirehtetProcess = $null
+    }
+}
+
+function Stop-Gnirehtet([bool]$notifyUser = $false) {
+    $p = $script:GnirehtetProcess
+    $ser = $script:GnirehtetSerial
+    $script:GnirehtetProcess = $null
+    if ($itemGnirehtet) { $itemGnirehtet.Text = T "MenuGnirehtet" }
+    Stop-ToolProcess $p
+    if ($ser -and $script:GnirehtetPath) {
+        Invoke-ToolCapture $script:GnirehtetPath "stop `"$ser`"" 8000 (Split-Path -Parent $script:GnirehtetPath) | Out-Null
+    }
+    if ($notifyUser) { Show-Balloon "gnirehtet" (T "GnirStopped") ([System.Windows.Forms.ToolTipIcon]::Info) }
+}
+
+# --- Watch external tools that may end by themselves ---
+function Update-ExternalTools {
+    if ($script:ScrcpyRecProcess -and $script:ScrcpyRecProcess.HasExited) { Stop-ScrcpyRecording }
+    if ($script:GnirehtetProcess -and $script:GnirehtetProcess.HasExited) {
+        $p = $script:GnirehtetProcess
+        $script:GnirehtetProcess = $null
+        try { $p.Dispose() } catch {}
+        if ($itemGnirehtet) { $itemGnirehtet.Text = T "MenuGnirehtet" }
+        Show-Balloon "gnirehtet" (T "GnirStopped") ([System.Windows.Forms.ToolTipIcon]::Info)
+    }
+    if ($script:OtgProcess -and $script:OtgProcess.HasExited) {
+        $p = $script:OtgProcess
+        $script:OtgProcess = $null
+        try { $p.Dispose() } catch {}
+        Invoke-Adb "start-server" 6000 | Out-Null
+        $script:TrackerLastStart = [DateTime]::MinValue
+        $script:LastState = "retry"
+        Show-Balloon "scrcpy OTG" (T "OtgEnded") ([System.Windows.Forms.ToolTipIcon]::Info)
+        if ($timer -and $timer.Enabled) { Update-AdbStatus $false }
+    }
+}
+
+# --- Smart plug at charge limit (Shelly / Tasmota / Home Assistant) ---
+function Get-SmartPlugRequest([string]$type, [string]$plugHost, [string]$entity, [bool]$on) {
+    $h = ([string]$plugHost).Trim().TrimEnd('/')
+    $plainHost = '^[A-Za-z0-9.\-]+(:\d{1,5})?$'
+    switch ($type) {
+        "Shelly1" {
+            if ($h -notmatch $plainHost) { return $null }
+            return @{ Method = "GET"; Uri = "http://$h/relay/0?turn=$(if ($on) { 'on' } else { 'off' })"; Body = $null; Token = $false }
+        }
+        "Shelly2" {
+            if ($h -notmatch $plainHost) { return $null }
+            return @{ Method = "GET"; Uri = "http://$h/rpc/Switch.Set?id=0&on=$(if ($on) { 'true' } else { 'false' })"; Body = $null; Token = $false }
+        }
+        "Tasmota" {
+            if ($h -notmatch $plainHost) { return $null }
+            return @{ Method = "GET"; Uri = "http://$h/cm?cmnd=Power%20$(if ($on) { 'On' } else { 'Off' })"; Body = $null; Token = $false }
+        }
+        "HomeAssistant" {
+            if ($h -notmatch '^https?://[A-Za-z0-9.\-]+(:\d{1,5})?$') { return $null }
+            if ($entity -notmatch '^[a-z_]+\.[a-z0-9_]+$') { return $null }
+            $svc = if ($on) { "turn_on" } else { "turn_off" }
+            return @{ Method = "POST"; Uri = "$h/api/services/homeassistant/$svc"; Body = "{`"entity_id`":`"$entity`"}"; Token = $true }
+        }
+    }
+    return $null
+}
+
+function Get-PlugToken {
+    if (-not $script:PlugTokenEnc) { return "" }
+    try {
+        # DPAPI: readable only by this Windows user on this PC
+        $sec = ConvertTo-SecureString $script:PlugTokenEnc -ErrorAction Stop
+        $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+        try { return [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    } catch {
+        Write-AppLog "Plug token cannot be decrypted (other user or PC?)" $_
+        return ""
+    }
+}
+
+function Set-PlugToken([string]$plain) {
+    if (-not $plain) { $script:PlugTokenEnc = ""; return }
+    $ss = New-Object System.Security.SecureString
+    foreach ($ch in $plain.ToCharArray()) { $ss.AppendChar($ch) }
+    $ss.MakeReadOnly()
+    # DPAPI (current Windows user) - the token is never written in plain text
+    $script:PlugTokenEnc = ConvertFrom-SecureString $ss
+    $ss.Dispose()
+}
+
+function Invoke-SmartPlugWith([string]$type, [string]$plugHost, [string]$entity, [string]$token, [bool]$on) {
+    $req = Get-SmartPlugRequest $type $plugHost $entity $on
+    if (-not $req) { return @{ Ok = $false; Msg = (T "PlugBadConfig") } }
+    try {
+        $headers = @{}
+        if ($req.Token) {
+            if (-not $token) { return @{ Ok = $false; Msg = (T "PlugNoToken") } }
+            $headers["Authorization"] = "Bearer $token"
+        }
+        $params = @{ Uri = $req.Uri; Method = $req.Method; TimeoutSec = 5; UseBasicParsing = $true; Headers = $headers; ErrorAction = "Stop" }
+        if ($req.Body) { $params["Body"] = $req.Body; $params["ContentType"] = "application/json" }
+        $resp = Invoke-WebRequest @params
+        $code = [int]$resp.StatusCode
+        return @{ Ok = ($code -ge 200 -and $code -lt 300); Msg = "HTTP $code" }
+    } catch {
+        Write-AppLog "Smart plug request" $_
+        return @{ Ok = $false; Msg = $_.Exception.Message }
+    }
+}
+
+function Invoke-SmartPlug([bool]$on) {
+    if (-not $script:PlugType -or $script:PlugType -eq "None") { return @{ Ok = $false; Msg = "" } }
+    return (Invoke-SmartPlugWith $script:PlugType $script:PlugHost $script:PlugEntity (Get-PlugToken) $on)
+}
+
+function Show-SmartPlugDialog {
+    $types = @("None", "Shelly1", "Shelly2", "Tasmota", "HomeAssistant")
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = T "PlugTitle"
+    $form.Size = New-Object System.Drawing.Size(560, 400)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+    $form.TopMost = $true
+
+    $y = 14
+    $mkLabel = {
+        param([string]$text, [int]$top)
+        $l = New-Object System.Windows.Forms.Label
+        $l.Location = New-Object System.Drawing.Point(14, ($top + 3))
+        $l.Size = New-Object System.Drawing.Size(150, 20)
+        $l.Text = $text
+        $form.Controls.Add($l)
+    }
+    & $mkLabel (T "PlugLblType") $y
+    $cmb = New-Object System.Windows.Forms.ComboBox
+    $cmb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $cmb.Location = New-Object System.Drawing.Point(170, $y)
+    $cmb.Size = New-Object System.Drawing.Size(360, 24)
+    $cmb.Items.AddRange(@((T "PlugTypeNone"), "Shelly (Gen1)", "Shelly Plus / Pro (Gen2+)", "Tasmota", "Home Assistant"))
+    $idx = [Array]::IndexOf($types, [string]$script:PlugType)
+    $cmb.SelectedIndex = if ($idx -ge 0) { $idx } else { 0 }
+    $form.Controls.Add($cmb)
+
+    $y += 36
+    & $mkLabel (T "PlugLblHost") $y
+    $tbHost = New-Object System.Windows.Forms.TextBox
+    $tbHost.Location = New-Object System.Drawing.Point(170, $y)
+    $tbHost.Size = New-Object System.Drawing.Size(360, 24)
+    $tbHost.Text = $script:PlugHost
+    $form.Controls.Add($tbHost)
+
+    $y += 36
+    & $mkLabel (T "PlugLblEntity") $y
+    $tbEntity = New-Object System.Windows.Forms.TextBox
+    $tbEntity.Location = New-Object System.Drawing.Point(170, $y)
+    $tbEntity.Size = New-Object System.Drawing.Size(360, 24)
+    $tbEntity.Text = $script:PlugEntity
+    $form.Controls.Add($tbEntity)
+
+    $y += 36
+    & $mkLabel (T "PlugLblToken") $y
+    $tbToken = New-Object System.Windows.Forms.TextBox
+    $tbToken.Location = New-Object System.Drawing.Point(170, $y)
+    $tbToken.Size = New-Object System.Drawing.Size(360, 24)
+    $tbToken.UseSystemPasswordChar = $true
+    $form.Controls.Add($tbToken)
+
+    $y += 30
+    $lblTok = New-Object System.Windows.Forms.Label
+    $lblTok.Location = New-Object System.Drawing.Point(170, $y)
+    $lblTok.Size = New-Object System.Drawing.Size(360, 32)
+    $lblTok.Text = if ($script:PlugTokenEnc) { T "PlugTokenSaved" } else { T "PlugTokenHint" }
+    $form.Controls.Add($lblTok)
+
+    $y += 36
+    $chkAuto = New-Object System.Windows.Forms.CheckBox
+    $chkAuto.Location = New-Object System.Drawing.Point(14, $y)
+    $chkAuto.Size = New-Object System.Drawing.Size(516, 22)
+    $chkAuto.Text = T "PlugAutoOn"
+    $chkAuto.Checked = $script:PlugAutoOn
+    $form.Controls.Add($chkAuto)
+
+    $y += 28
+    $lblHelp = New-Object System.Windows.Forms.Label
+    $lblHelp.Location = New-Object System.Drawing.Point(14, $y)
+    $lblHelp.Size = New-Object System.Drawing.Size(516, 48)
+    $lblHelp.Text = T "PlugHelp"
+    $form.Controls.Add($lblHelp)
+
+    $tokenFor = {
+        if ($tbToken.Text) { return $tbToken.Text }
+        return (Get-PlugToken)
+    }
+    $btnOff = New-Object System.Windows.Forms.Button
+    $btnOff.Text = T "PlugTestOff"
+    $btnOff.Location = New-Object System.Drawing.Point(14, 310)
+    $btnOff.Size = New-Object System.Drawing.Size(110, 30)
+    $btnOff.Add_Click({
+        $r = Invoke-SmartPlugWith $types[$cmb.SelectedIndex] $tbHost.Text $tbEntity.Text (& $tokenFor) $false
+        [System.Windows.Forms.MessageBox]::Show((T "PlugTestResult" @($r.Msg)), (T "PlugTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, $(if ($r.Ok) { [System.Windows.Forms.MessageBoxIcon]::Information } else { [System.Windows.Forms.MessageBoxIcon]::Warning })) | Out-Null
+    })
+    $form.Controls.Add($btnOff)
+    $btnOn = New-Object System.Windows.Forms.Button
+    $btnOn.Text = T "PlugTestOn"
+    $btnOn.Location = New-Object System.Drawing.Point(130, 310)
+    $btnOn.Size = New-Object System.Drawing.Size(110, 30)
+    $btnOn.Add_Click({
+        $r = Invoke-SmartPlugWith $types[$cmb.SelectedIndex] $tbHost.Text $tbEntity.Text (& $tokenFor) $true
+        [System.Windows.Forms.MessageBox]::Show((T "PlugTestResult" @($r.Msg)), (T "PlugTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, $(if ($r.Ok) { [System.Windows.Forms.MessageBoxIcon]::Information } else { [System.Windows.Forms.MessageBoxIcon]::Warning })) | Out-Null
+    })
+    $form.Controls.Add($btnOn)
+
+    $btnSave = New-Object System.Windows.Forms.Button
+    $btnSave.Text = T "BtnSave"
+    $btnSave.Location = New-Object System.Drawing.Point(314, 310)
+    $btnSave.Size = New-Object System.Drawing.Size(105, 30)
+    $btnSave.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.Controls.Add($btnSave)
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = T "BtnCancel"
+    $btnCancel.Location = New-Object System.Drawing.Point(425, 310)
+    $btnCancel.Size = New-Object System.Drawing.Size(105, 30)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.Controls.Add($btnCancel)
+    $form.CancelButton = $btnCancel
+
+    try {
+        $res = Invoke-WithPausedTimer { $form.ShowDialog() }
+        if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $newType = $types[$cmb.SelectedIndex]
+        if ($newType -ne "None" -and -not (Get-SmartPlugRequest $newType $tbHost.Text $tbEntity.Text $false)) {
+            [System.Windows.Forms.MessageBox]::Show((T "PlugBadConfig"), (T "PlugTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $script:PlugType   = $newType
+        $script:PlugHost   = $tbHost.Text.Trim()
+        $script:PlugEntity = $tbEntity.Text.Trim()
+        $script:PlugAutoOn = $chkAuto.Checked
+        if ($tbToken.Text) { Set-PlugToken $tbToken.Text }
+        if ($newType -ne "HomeAssistant") { $script:PlugTokenEnc = "" }
+        Save-MonitorConfig
+        Show-Balloon (T "PlugTitle") (T "PlugSaved") ([System.Windows.Forms.ToolTipIcon]::Info)
+    } finally {
+        $form.Dispose()
+    }
+}
+
+# --- Self-update integrity: SHA-256 from GitHub (asset digest or checksum file) ---
+function Get-Sha256FromChecksumText([string]$text, [string]$fileName) {
+    $lines = @(([string]$text -split "`r?`n") | Where-Object { $_.Trim() })
+    $hashes = @()
+    foreach ($ln in $lines) {
+        if ($ln -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+            if ($matches[2] -ieq $fileName) { return $matches[1].ToLowerInvariant() }
+            $hashes += $matches[1]
+        } elseif ($ln -match '^\s*([0-9a-fA-F]{64})\s*$') {
+            $hashes += $matches[1]
+        }
+    }
+    if ($lines.Count -eq 1 -and $hashes.Count -eq 1) { return $hashes[0].ToLowerInvariant() }
+    return $null
+}
+
+function Get-ReleaseAssetSha256($rel, $asset) {
+    if ($asset.digest -and ([string]$asset.digest) -match '^sha256:([0-9a-fA-F]{64})$') { return $matches[1].ToLowerInvariant() }
+    $assets = @($rel.assets)
+    $side = $assets | Where-Object { $_.name -ieq ([string]$asset.name + ".sha256") } | Select-Object -First 1
+    if (-not $side) { $side = $assets | Where-Object { $_.name -match '(?i)^(SHA256SUMS|checksums)(\.txt)?$' } | Select-Object -First 1 }
+    if ($side -and $side.browser_download_url) {
+        try {
+            $resp = Invoke-WebRequest -Uri ([string]$side.browser_download_url) -UseBasicParsing -TimeoutSec 15 -Headers @{ "User-Agent" = "ADB-Monitor/$($script:AppVersion)" } -ErrorAction Stop
+            $txt = $resp.Content
+            if ($txt -is [byte[]]) { $txt = [System.Text.Encoding]::UTF8.GetString($txt) }
+            return (Get-Sha256FromChecksumText ([string]$txt) ([string]$asset.name))
+        } catch {
+            Write-AppLog "Checksum download" $_
+        }
+    }
+    return $null
+}
+
+# --- Leaving ADB-over-Wi-Fi: close the open port 5555 on the phone ---
+function Disconnect-AdbWifiSecure {
+    foreach ($d in @($script:ConnectedDevices)) {
+        if ($d.Type -eq "Wi-Fi" -and $d.Serial -match ':5555$') {
+            # "adb usb" restarts adbd in USB-only mode: nobody else on this network can try to connect later
+            Invoke-Adb "-s `"$($d.Serial)`" usb" 5000 | Out-Null
+        }
+    }
+    Invoke-Adb "disconnect" 4000 | Out-Null
+}
+
+# --- mDNS discovery of phones with Wireless debugging (Android 11+) ---
+function ConvertFrom-MdnsServices([string]$text) {
+    $list = @()
+    foreach ($raw in ([string]$text -split "`r?`n")) {
+        if ($raw -match '^\s*(\S+)\s+(_adb-tls-connect|_adb-tls-pairing|_adb)\._tcp\.?\s+(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\s*$') {
+            $kind = switch ($matches[2]) { "_adb-tls-pairing" { "pair" } default { "connect" } }
+            $list += @{ Name = $matches[1]; Kind = $kind; Address = "$($matches[3]):$($matches[4])" }
+        }
+    }
+    return $list
+}
+
+function Show-MdnsDiscoveryDialog {
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = T "MdnsTitle"
+    $form.Size = New-Object System.Drawing.Size(560, 380)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+    $form.TopMost = $true
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Location = New-Object System.Drawing.Point(12, 10)
+    $lbl.Size = New-Object System.Drawing.Size(520, 48)
+    $lbl.Text = T "MdnsHint"
+    $form.Controls.Add($lbl)
+    $lst = New-Object System.Windows.Forms.ListBox
+    $lst.Location = New-Object System.Drawing.Point(12, 62)
+    $lst.Size = New-Object System.Drawing.Size(520, 220)
+    $form.Controls.Add($lst)
+    $btnRefresh = New-Object System.Windows.Forms.Button
+    $btnRefresh.Text = T "BtnRefresh"
+    $btnRefresh.Location = New-Object System.Drawing.Point(12, 292)
+    $btnRefresh.Size = New-Object System.Drawing.Size(110, 30)
+    $form.Controls.Add($btnRefresh)
+    $btnGo = New-Object System.Windows.Forms.Button
+    $btnGo.Text = T "MdnsConnect"
+    $btnGo.Location = New-Object System.Drawing.Point(130, 292)
+    $btnGo.Size = New-Object System.Drawing.Size(170, 30)
+    $form.Controls.Add($btnGo)
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = T "BtnClose"
+    $btnClose.Location = New-Object System.Drawing.Point(432, 292)
+    $btnClose.Size = New-Object System.Drawing.Size(100, 30)
+    $btnClose.Add_Click({ $form.Close() })
+    $form.Controls.Add($btnClose)
+    $found = New-Object System.Collections.Generic.List[object]
+    $reload = {
+        $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+        try {
+            $found.Clear()
+            $lst.Items.Clear()
+            $chk = [string](Invoke-Adb "mdns check" 5000 $true)
+            foreach ($svc in @(ConvertFrom-MdnsServices (Invoke-Adb "mdns services" 6000))) {
+                $found.Add($svc)
+                $tag = if ($svc.Kind -eq "pair") { T "MdnsTagPair" } else { T "MdnsTagConnect" }
+                [void]$lst.Items.Add("[$tag]  $($svc.Address)   $($svc.Name)")
+            }
+            if ($found.Count -eq 0) {
+                [void]$lst.Items.Add((T "MdnsNone"))
+                if ($chk -match '(?i)error|unknown|not') { [void]$lst.Items.Add(($chk -split "`r?`n")[0]) }
+            }
+        } finally {
+            $form.Cursor = [System.Windows.Forms.Cursors]::Default
+        }
+    }
+    $btnRefresh.Add_Click($reload)
+    $btnGo.Add_Click({
+        $i = $lst.SelectedIndex
+        if ($i -lt 0 -or $i -ge $found.Count) { return }
+        $svc = $found[$i]
+        if ($svc.Kind -eq "pair") {
+            $script:MdnsPairAddress = $svc.Address
+            $form.Close()
+            return
+        }
+        $r = [string](Invoke-Adb "connect $($svc.Address)" 8000 $true)
+        if ($r -match '(?i)connected to') {
+            Show-Balloon "ADB Wi-Fi" (T "MdnsConnected" @($svc.Address)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            $form.Close()
+        } else {
+            [System.Windows.Forms.MessageBox]::Show((T "MdnsConnectFail" @($svc.Address, $r)), (T "MdnsTitle"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+    })
+    $form.CancelButton = $btnClose
+    $form.Add_Shown($reload)
+    $script:MdnsPairAddress = $null
+    try {
+        Invoke-WithPausedTimer { [void]$form.ShowDialog() } | Out-Null
+    } finally {
+        $form.Dispose()
+    }
+    if ($script:MdnsPairAddress) {
+        $addr = $script:MdnsPairAddress
+        $script:MdnsPairAddress = $null
+        Pair-AdbWifi11 $addr
+    } else {
+        $script:LastState = "retry"
+        if ($timer -and $timer.Enabled) { Update-AdbStatus $false }
     }
 }
 
@@ -4803,13 +7456,44 @@ function Complete-AdbChain($task) {
             }
         }
         "apk" {
+            if ($ctx.TempDir) { Remove-TempDirSafe $ctx.TempDir }
             $txt = if ($results.Count -gt 0) { [string]$results[0].Text } else { "" }
             if ($txt -cmatch '(?m)^Success\s*$') {
-                Show-Balloon (T "ApkDoneTitle") (T "ApkDoneBody" @($ctx.Name)) ([System.Windows.Forms.ToolTipIcon]::Info)
+                # Optional OBB data (XAPK): every push after the install must be verified too
+                $obbPush = @($results | Select-Object -Skip 1 | Where-Object { [string]$_.Args -match ' push ' })
+                $obbBad = @($obbPush | Where-Object { -not (Test-AdbTransferOk $_) })
+                $expected = @($task.ArgList | Where-Object { $_ -match ' push ' }).Count
+                if ($obbBad.Count -gt 0 -or $obbPush.Count -lt $expected) {
+                    Show-Balloon (T "ApkDoneTitle") (T "ApkObbFail" @($ctx.Name)) ([System.Windows.Forms.ToolTipIcon]::Warning)
+                } else {
+                    Show-Balloon (T "ApkDoneTitle") (T "ApkDoneBody" @($ctx.Name)) ([System.Windows.Forms.ToolTipIcon]::Info)
+                }
             } else {
                 $why = ($txt -replace '\s+', ' ').Trim()
                 if ($why.Length -gt 160) { $why = $why.Substring(0, 160) + "..." }
                 Show-Balloon (T "ApkErrTitle") (T "ApkErrBody" @($ctx.Name, $why)) ([System.Windows.Forms.ToolTipIcon]::Error)
+            }
+        }
+        "bundle" {
+            if ($ctx.TempDir) { Remove-TempDirSafe $ctx.TempDir }
+            $allOk = ($results.Count -eq @($task.ArgList).Count)
+            foreach ($r in $results) { if ($r.ExitCode -ne 0) { $allOk = $false } }
+            if ($allOk) {
+                Show-Balloon (T "ApkDoneTitle") (T "ApkDoneBody" @($ctx.Name)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            } else {
+                $last = if ($results.Count -gt 0) { ([string]$results[$results.Count - 1].Text -replace '\s+', ' ').Trim() } else { "" }
+                if ($last.Length -gt 200) { $last = "..." + $last.Substring($last.Length - 200) }
+                Show-Balloon (T "ApkErrTitle") (T "ApkErrBody" @($ctx.Name, $last)) ([System.Windows.Forms.ToolTipIcon]::Error)
+            }
+        }
+        "sideload" {
+            $r = if ($results.Count -gt 0) { $results[0] } else { $null }
+            if ($r -and ($r.ExitCode -eq 0 -or [string]$r.Text -match 'Total xfer')) {
+                Show-Balloon (T "SideloadTitle") (T "SideloadDone" @($ctx.Name)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            } else {
+                $why = if ($r) { ([string]$r.Text -replace '\s+', ' ').Trim() } else { "" }
+                if ($why.Length -gt 160) { $why = $why.Substring(0, 160) + "..." }
+                Show-Balloon (T "SideloadTitle") (T "SideloadFail" @($why)) ([System.Windows.Forms.ToolTipIcon]::Warning)
             }
         }
         "recpull" {
@@ -4876,12 +7560,27 @@ function Complete-AdbChain($task) {
 function Invoke-BackgroundPoll {
     if ($script:BgPolling -or $script:ExitRequested) { return }
     $script:BgPolling = $true
-    try { Update-BackgroundAdbTasks } catch {} finally { $script:BgPolling = $false }
+    try {
+        try { Update-BackgroundAdbTasks } catch { Write-AppLog "Update-BackgroundAdbTasks" $_ }
+        try { Update-ExternalTools } catch { Write-AppLog "Update-ExternalTools" $_ }
+        try { Update-DeviceTracker } catch { Write-AppLog "Update-DeviceTracker" $_ }
+        try { Update-CrashWatcher } catch { Write-AppLog "Update-CrashWatcher" $_ }
+    } finally {
+        $script:BgPolling = $false
+    }
+    # Files dropped on the drag & drop window (may open dialogs, so outside the polling guard)
+    if ($script:PendingDrop) {
+        $drop = $script:PendingDrop
+        $script:PendingDrop = $null
+        try { Invoke-DroppedFiles $drop } catch { Write-AppLog "Invoke-DroppedFiles" $_ }
+    }
 }
 
 # --- Main diagnostic loop (every 3 seconds) ---
 function Update-AdbStatus([bool]$forceBalloon = $false) {
     if ($script:IsUpdating) { return }
+    # scrcpy OTG owns the USB device exclusively - do not restart the adb server under it
+    if ($script:OtgProcess -and -not $script:OtgProcess.HasExited) { return }
     $script:IsUpdating = $true
     try {
     Check-BackgroundLogs
@@ -5091,7 +7790,8 @@ $itemConvertVideo.Add_Click({ Convert-VideoWithFfmpeg })
 $itemWifiConn.Add_Click({ Connect-AdbWifi })
 $itemWifiPair11.Add_Click({ Pair-AdbWifi11 })
 $itemWifiDiscon.Add_Click({
-    Invoke-Adb "disconnect" 4000 | Out-Null
+    # Also switches adbd back to USB mode, so port 5555 does not stay open on the phone's network
+    Disconnect-AdbWifiSecure
     Show-Balloon "ADB Wi-Fi" (T "WifiDisconnBody") ([System.Windows.Forms.ToolTipIcon]::Info)
     $script:LastState = "retry"
     Update-AdbStatus $false
@@ -5262,6 +7962,53 @@ $itemPathFfmpeg.Add_Click({
 })
 
 $itemOpenTools.Add_Click({ Open-ToolsFolder })
+
+# --- v2.7 handlers ---
+$itemDropWin.Add_Click({ Show-DropWindow })
+$itemGnirehtet.Add_Click({ Switch-Gnirehtet })
+$itemMdns.Add_Click({ Show-MdnsDiscoveryDialog })
+$itemPortFwd.Add_Click({ Show-PortForwardDialog })
+$itemPsAnim05.Add_Click({ Invoke-PhoneSettingAction "anim05" })
+$itemPsAnim1.Add_Click({ Invoke-PhoneSettingAction "anim1" })
+$itemPsAnim0.Add_Click({ Invoke-PhoneSettingAction "anim0" })
+$itemPsDarkOn.Add_Click({ Invoke-PhoneSettingAction "darkon" })
+$itemPsDarkOff.Add_Click({ Invoke-PhoneSettingAction "darkoff" })
+$itemPsStayOn.Add_Click({ Invoke-PhoneSettingAction "stayon" })
+$itemPsStayOff.Add_Click({ Invoke-PhoneSettingAction "stayoff" })
+$itemPsDpi.Add_Click({ Invoke-PhoneSettingAction "density" })
+$itemPsRes.Add_Click({ Invoke-PhoneSettingAction "resolution" })
+$itemPsReset.Add_Click({ Invoke-PhoneSettingAction "reset" })
+$itemScrcpyAudioRec.Add_Click({ Start-ScrcpyExtra "audiorec" })
+$itemScrcpyCamera.Add_Click({ Start-ScrcpyExtra "camera" })
+$itemScrcpyNewDisp.Add_Click({ Start-ScrcpyExtra "newdisplay" })
+$itemScrcpyOtg.Add_Click({ Start-ScrcpyExtra "otg" })
+$itemUadUpdate.Add_Click({ Update-UadList })
+$itemCrashWatch.Add_Click({
+    $script:CrashWatchEnabled = $itemCrashWatch.Checked
+    if (-not $script:CrashWatchEnabled) { Stop-CrashWatcher } else { $script:CrashLastStart = [DateTime]::MinValue }
+    Save-MonitorConfig
+})
+$itemSideload.Add_Click({ Start-OtaSideload })
+$itemBatHealth.Add_Click({ Show-BatteryHealthDialog })
+$itemPlug.Add_Click({ Show-SmartPlugDialog })
+$itemToasts.Add_Click({
+    $script:UseToasts = $itemToasts.Checked
+    $script:ToastFailCount = 0
+    Save-MonitorConfig
+})
+$itemPathGnir.Add_Click({
+    $p = Select-ExeManual (T "SelectGnirTitle") (T "SelectGnirFilter") $script:GnirehtetConfigFile
+    if ($p) { $script:GnirehtetPath = $p; Show-Balloon "ADB Monitor" (T "ToolPathSaved" @($p)) ([System.Windows.Forms.ToolTipIcon]::Info) }
+})
+$itemPathAapt2.Add_Click({
+    $p = Select-ExeManual (T "SelectAapt2Title") (T "SelectAapt2Filter") $script:Aapt2ConfigFile
+    if ($p) { $script:Aapt2Path = $p; Show-Balloon "ADB Monitor" (T "ToolPathSaved" @($p)) ([System.Windows.Forms.ToolTipIcon]::Info) }
+})
+$itemPathBtool.Add_Click({
+    $p = Select-ExeManual (T "SelectBundletoolTitle") (T "SelectBundletoolFilter") $script:BundletoolConfigFile
+    if ($p) { $script:BundletoolPath = $p; Show-Balloon "ADB Monitor" (T "ToolPathSaved" @($p)) ([System.Windows.Forms.ToolTipIcon]::Info) }
+})
+$itemDiag.Add_Click({ Save-Diagnostics })
 
 $itemExit.Add_Click({ Close-AppCleanly })
 

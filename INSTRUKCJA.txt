@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.6.1 (PL / EN) - PEŁNA INSTRUKCJA OBSŁUGI (PL)
+  ADB MONITOR v2.7.0 (PL / EN) - PEŁNA INSTRUKCJA OBSŁUGI (PL)
 ====================================================================
 
 1. CO TO JEST ADB MONITOR?
@@ -20,7 +20,7 @@ podłączone pamięci USB nigdy nie wywołują fałszywych alertów.
 
 2. ZAWARTOŚĆ PACZKI I WYMAGANE NARZĘDZIA
 --------------------------------------------------------------------
-A) Pliki w paczce ADB_Monitor_v2.6.1_Installer.zip:
+A) Pliki w paczce ADB_Monitor_v2.7.0_Installer.zip:
    - Install_ADB_Monitor.bat    [ZALECANY - instalator graficzny GUI]
      Dwujęzyczny kreator instalacji (PL / EN). Instaluje program bez
      uprawnień administratora, może sam pobrać oficjalne adb.exe od
@@ -44,6 +44,7 @@ A) Pliki w paczce ADB_Monitor_v2.6.1_Installer.zip:
      Instalator potrafi sam skopiować tu tylko wymagane pliki .exe/.dll!
    - INSTRUKCJA.txt             - Ten plik (instrukcja PL).
    - README_EN.txt              - Instrukcja po angielsku (EN).
+   - CHANGELOG.md               - Historia zmian.
 
 B) Zewnętrzne narzędzia Windows:
    1. Android Platform-Tools (adb.exe) - [WYMAGANE]
@@ -280,6 +281,69 @@ Odinstalowanie:
       (z zachowaniem ustawień i folderu tools\) oraz zrestartować aplikację!
     * Zmień ścieżkę adb.exe / scrcpy.exe / ffmpeg.exe
     * Otwórz folder narzędzi (tools\).
+
+
+6A. NOWOŚCI W v2.7
+--------------------------------------------------------------------
+  Instalacja aplikacji
+    * Zainstaluj plik APK... przyjmuje teraz kilka plików naraz (split
+      APK -> adb install-multiple) oraz paczki APKS / XAPK / APKM (razem
+      z danymi OBB) i AAB (wymaga bundletool + Java, patrz tools\).
+    * Z aapt2 (tools\aapt2\ lub Android SDK) przed instalacją pokazuje się
+      okno z nazwą, wersją, min. SDK, architekturą, uprawnieniami i ikoną.
+    * Szybkie akcje -> Okno 'upuść pliki': przeciągnij pakiety (instalacja)
+      albo dowolne pliki/foldery (kopiowanie do Download).
+
+  Telefon
+    * Narzędzia -> Ustawienia telefonu: animacje 0.5x/1x/wył., tryb ciemny,
+      ekran nie gaśnie przy ładowaniu, DPI i rozdzielczość (zmiana wymaga
+      potwierdzenia, a domyślna odpowiedź przywraca poprzednią wartość)
+      oraz przywrócenie fabrycznych.
+    * Narzędzia -> Przekierowanie portów (adb forward / adb reverse).
+    * Restart -> Aktualizacja OTA (adb sideload) z recovery.
+    * Bateria -> Kondycja baterii: cykle ładowania, pojemność fabryczna i
+      aktualna (jeśli telefon je podaje; zwykle Android 14+ lub root).
+    * Bateria -> Gniazdko smart przy limicie: Shelly (Gen1/Gen2+), Tasmota
+      lub Home Assistant. Bez roota program wyłącza gniazdko z ładowarką
+      przy limicie i opcjonalnie włącza je, gdy bateria spadnie o 5%.
+      Token Home Assistant jest szyfrowany (Windows DPAPI).
+    * Logi -> Powiadamiaj o awariach aplikacji (logcat -b crash): dymek z
+      nazwą aplikacji + zapis szczegółów do folderu logów.
+
+  Menedżer aplikacji
+    * Nowe przyciski: Uprawnienia (nadawanie/odbieranie), Optymalizacja
+      baterii (biała lista Doze), Logcat aplikacji (tylko jej proces).
+    * Lista Universal Android Debloater (pobierana na żądanie) pokazuje
+      opis i ocenę ryzyka zaznaczonego pakietu.
+    * BEZPIECZEŃSTWO: wyłączanie, odinstalowanie i czyszczenie danych
+      pakietów krytycznych (np. systemui, ustawienia, telefon, instalator
+      pakietów, uprawnienia, stos sieciowy) oraz oznaczonych przez UAD jako
+      'Unsafe' jest ZABLOKOWANE. Pakiety ryzykowne (launcher, klawiatura,
+      Usługi Google Play, Sklep Play, WebView, UAD 'Expert'/'Advanced')
+      wymagają dodatkowego potwierdzenia (domyślnie: Nie).
+
+  scrcpy i inne narzędzia
+    * scrcpy: nagrywanie obrazu z dźwiękiem (MKV), kamera telefonu,
+      aplikacja na wirtualnym ekranie (scrcpy 3.0+, Android 10+) oraz
+      tryb OTG (klawiatura i mysz przez USB bez ADB - na czas OTG serwer
+      ADB jest zatrzymany).
+    * gnirehtet: internet z PC do telefonu przez USB (tools\gnirehtet\).
+    * Wi-Fi -> Znajdź telefony w sieci (mDNS): lista telefonów z włączonym
+      debugowaniem bezprzewodowym, połączenie lub parowanie jednym kliknięciem.
+    * Rozłącz Wi-Fi przełącza też telefon z powrotem na USB (adb usb),
+      więc port 5555 nie zostaje otwarty w sieci.
+
+  Program
+    * Nowoczesne powiadomienia Windows 10/11 (można wyłączyć w Ustawieniach;
+      w trybie Portable bez wpisów w rejestrze).
+    * Wykrywanie telefonów zdarzeniami (adb track-devices) - szybsza reakcja
+      i rzadsze odpytywanie.
+    * Ustawienia -> Zapisz diagnostykę: wersje, ścieżki, urządzenia, ustawienia
+      (bez haseł i tokenów) i dziennik błędów programu (adb_monitor_debug.log).
+    * Aktualizacja z GitHub sprawdza sumę SHA-256 pobranego pliku. Gdy wydanie
+      jej nie publikuje, program pyta (domyślnie: nie instaluj). Jeśli program
+      jest podpisany cyfrowo, przyjmie tylko aktualizację z tym samym podpisem.
+    * Zrzut ekranu trafia do schowka (tak było już wcześniej).
 
 
 7. ROZWIĄZYWANIE PROBLEMÓW

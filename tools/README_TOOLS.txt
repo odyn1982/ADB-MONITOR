@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.6.1 — FOLDER NARZĘDZI / TOOLS FOLDER (tools\)
+  ADB MONITOR v2.7.0 — FOLDER NARZĘDZI / TOOLS FOLDER (tools\)
 ====================================================================
 
 [PL] Jak działa folder tools\?
@@ -21,6 +21,23 @@ samodzielnie również z pendrive'a w trybie Portable):
                      ręcznego uruchamiania scrcpy ze wspólnym tools\adb\adb.exe.
   tools\ffmpeg\   -> ffmpeg.exe (+ opcjonalnie ffprobe.exe oraz DLL,
                      jeśli używasz wersji shared).
+
+Narzędzia opcjonalne (v2.7) - wrzuć ręcznie, instalator ich nie pobiera:
+  tools\gnirehtet\  -> gnirehtet.exe + gnirehtet.apk (wersja Rust, win64)
+                       z github.com/Genymobile/gnirehtet - internet z PC
+                       do telefonu przez USB (reverse tethering).
+  tools\aapt2\      -> aapt2.exe (z Android SDK build-tools) - okno
+                       z informacjami o APK przed instalacją (nazwa,
+                       wersja, min. SDK, uprawnienia, ikona). Wykrywany
+                       też automatycznie z %LOCALAPPDATA%\Android\Sdk.
+  tools\bundletool\ -> bundletool-all-*.jar (github.com/google/bundletool)
+                       do instalacji plików .aab. Wymaga Javy 11+
+                       (tools\jre\bin\java.exe, JAVA_HOME lub PATH).
+
+Lista Universal Android Debloater (opis i ocena ryzyka pakietów w
+Menedżerze aplikacji) jest pobierana na żądanie z repozytorium
+Universal-Debloater-Alliance (licencja GPL-3.0) i zapisywana jako
+uad_lists.json obok programu - nie jest dołączona do paczki.
 
 Dlaczego jedno adb.exe i osobne podfoldery?
 * Jedno adb.exe eliminuje błędy "adb server version doesn't match"
@@ -50,6 +67,23 @@ setups completely self-contained):
                      launches using the shared tools\adb\adb.exe.
   tools\ffmpeg\   -> ffmpeg.exe (+ optional ffprobe.exe and DLLs
                      if using a shared FFmpeg build).
+
+Optional tools (v2.7) - add them manually, the installer does not download them:
+  tools\gnirehtet\  -> gnirehtet.exe + gnirehtet.apk (Rust build, win64)
+                       from github.com/Genymobile/gnirehtet - PC internet
+                       to the phone over USB (reverse tethering).
+  tools\aapt2\      -> aapt2.exe (Android SDK build-tools) - APK info
+                       dialog before installing (name, version, min SDK,
+                       permissions, icon). Also auto-detected from
+                       %LOCALAPPDATA%\Android\Sdk.
+  tools\bundletool\ -> bundletool-all-*.jar (github.com/google/bundletool)
+                       to install .aab files. Needs Java 11+
+                       (tools\jre\bin\java.exe, JAVA_HOME or PATH).
+
+The Universal Android Debloater list (package descriptions and risk
+ratings in the App Manager) is downloaded on demand from the
+Universal-Debloater-Alliance repository (GPL-3.0 licence) and saved as
+uad_lists.json next to the program - it is not bundled.
 
 Why a single adb.exe and separate subfolders?
 * A single adb.exe eliminates "adb server version doesn't match" errors

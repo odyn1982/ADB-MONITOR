@@ -5,7 +5,7 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -Comm
 exit /b %errorlevel%
 ###PS_START###
 # ============================================================
-# ADB Monitor v2.6.1 - Uninstaller (PL / EN)
+# ADB Monitor v2.7.0 - Uninstaller (PL / EN)
 # ============================================================
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -59,7 +59,7 @@ if (Test-Path -LiteralPath $cfgFile) {
 
 $T = if ($Lang -eq "PL") {
     @{
-        Title       = "Deinstalator ADB Monitor v2.6.1"
+        Title       = "Deinstalator ADB Monitor v2.7.0"
         Confirm     = "Czy na pewno chcesz odinstalować ADB Monitor z folderu:`r`n$InstallDir`r`n`r`nZostaną usunięte skróty (Menu Start, Pulpit, Autostart), pliki programu, folder tools\ oraz wpis w programach Windows."
         KeepCfg     = "Czy usunąć także zapisane ustawienia (adb_monitor_config.txt, ścieżki narzędzi, komendy Shizuku/Porter)?`r`n`r`nTAK = usuń wszystko całkowicie`r`nNIE = zachowaj plik konfiguracji na przyszłość"
         NotAppDir   = "Folder:`r`n$InstallDir`r`nnie wygląda na folder ADB Monitor (brak adb_monitor.ps1 lub folder systemowy / główny dysku).`r`n`r`nZostaną usunięte tylko skróty i wpis w programach Windows - żadne pliki nie zostaną skasowane.`r`n`r`nKontynuować?"
@@ -68,7 +68,7 @@ $T = if ($Lang -eq "PL") {
     }
 } else {
     @{
-        Title       = "ADB Monitor v2.6.1 Uninstaller"
+        Title       = "ADB Monitor v2.7.0 Uninstaller"
         Confirm     = "Are you sure you want to uninstall ADB Monitor from:`r`n$InstallDir`r`n`r`nThis will remove Start Menu, Desktop, Startup shortcuts, the program files, the tools\ folder, and the Windows Apps entry."
         KeepCfg     = "Do you also want to delete saved settings (adb_monitor_config.txt, tool paths, Shizuku/Porter commands)?`r`n`r`nYES = delete everything completely`r`nNO = keep configuration files for future use"
         NotAppDir   = "The folder:`r`n$InstallDir`r`ndoes not look like an ADB Monitor folder (no adb_monitor.ps1, or a system / drive root folder).`r`n`r`nOnly shortcuts and the Windows Apps entry will be removed - no files will be deleted.`r`n`r`nContinue?"
@@ -103,7 +103,7 @@ if ($appDirOk) {
                 try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
             }
         }
-        $toolProcs = Get-CimInstance Win32_Process -Filter "Name = 'adb.exe' OR Name = 'scrcpy.exe' OR Name = 'ffmpeg.exe' OR Name = 'ffprobe.exe'" -ErrorAction SilentlyContinue
+        $toolProcs = Get-CimInstance Win32_Process -Filter "Name = 'adb.exe' OR Name = 'scrcpy.exe' OR Name = 'ffmpeg.exe' OR Name = 'ffprobe.exe' OR Name = 'gnirehtet.exe' OR Name = 'aapt2.exe'" -ErrorAction SilentlyContinue
         foreach ($ap in $toolProcs) {
             if ($ap.ExecutablePath -and $ap.ExecutablePath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
                 try { Stop-Process -Id $ap.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
@@ -125,18 +125,34 @@ if (Test-Path -LiteralPath $startMenuDir) {
     Remove-Item -LiteralPath $startMenuDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# 3. Remove HKCU Uninstall registry entry
+# 3. Remove HKCU Uninstall registry entry and the toast notification app id
 if (Test-Path -LiteralPath $regPath) {
     Remove-Item -LiteralPath $regPath -Recurse -Force -ErrorAction SilentlyContinue
+}
+$toastKey = "HKCU:\Software\Classes\AppUserModelId\ADBMonitor.Tray"
+if (Test-Path -LiteralPath $toastKey) {
+    Remove-Item -LiteralPath $toastKey -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 3b. Fallback data folder (used when the program folder was read-only): debug log and UAD list only
+$dataDir = Join-Path $env:LOCALAPPDATA "ADBMonitor_data"
+foreach ($df in @("uad_lists.json", "adb_monitor_debug.log", "adb_monitor_debug.log.1")) {
+    $dp = Join-Path $dataDir $df
+    if (Test-Path -LiteralPath $dp) { Remove-Item -LiteralPath $dp -Force -ErrorAction SilentlyContinue }
+}
+if ((Test-Path -LiteralPath $dataDir) -and @(Get-ChildItem -LiteralPath $dataDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+    Remove-Item -LiteralPath $dataDir -Force -ErrorAction SilentlyContinue
 }
 
 # 4. Remove ONLY files that belong to ADB Monitor (no blind "rmdir /s" of the whole folder)
 $delayedCmd = $null
 $leftover = $false
 if ($appDirOk) {
-    $items = @("adb_monitor.ps1", "icons", "tools", "platform-tools", "INSTRUKCJA.txt", "README_EN.txt", "Start_ADB_Monitor.bat")
+    $items = @("adb_monitor.ps1", "icons", "tools", "platform-tools", "INSTRUKCJA.txt", "README_EN.txt", "CHANGELOG.md", "Start_ADB_Monitor.bat",
+               "uad_lists.json", "adb_monitor_debug.log", "adb_monitor_debug.log.1")
     if ($removeAll) {
-        $items += @("adb_monitor_config.txt", "adb_path.txt", "scrcpy_path.txt", "ffmpeg_path.txt")
+        $items += @("adb_monitor_config.txt", "adb_path.txt", "scrcpy_path.txt", "ffmpeg_path.txt",
+                    "gnirehtet_path.txt", "aapt2_path.txt", "bundletool_path.txt")
     }
     foreach ($item in $items) {
         $p = Join-Path $InstallDir $item

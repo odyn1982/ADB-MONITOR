@@ -2,6 +2,107 @@
 
 Wszystkie istotne zmiany w projekcie. Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
+## [2.7.0] — 2026-12-06
+
+Wydanie z nowymi funkcjami ADB, integracją z dodatkowymi narzędziami
+i zabezpieczeniami przed operacjami, które mogą uszkodzić telefon.
+
+### Bezpieczeństwo
+
+- **Menedżer aplikacji blokuje niebezpieczne operacje.** Wyłączenie, odinstalowanie
+  i wyczyszczenie danych pakietów krytycznych (np. `com.android.systemui`, `android`,
+  `com.android.settings`, `com.android.phone`, instalator pakietów, kontroler uprawnień,
+  stos sieciowy) jest zablokowane. To samo dotyczy pakietów oznaczonych przez
+  Universal Android Debloater jako „Unsafe”.
+- **Ryzykowne pakiety wymagają dodatkowego potwierdzenia**, domyślnie „Nie”.
+  Dotyczy to launcherów, klawiatur, Usług Google Play, Sklepu Play, WebView
+  oraz pakietów UAD „Expert” i „Advanced”.
+- **Samoaktualizacja sprawdza sumę SHA-256.** Suma pochodzi z pola `digest` zasobu GitHub,
+  z pliku `<plik>.sha256` albo z `SHA256SUMS`.
+  - Gdy suma się nie zgadza, plik jest usuwany, a aktualizacja przerwana.
+  - Gdy wydanie nie publikuje sumy, program pyta; domyślna odpowiedź to „nie instaluj”.
+  - Jeśli zainstalowany skrypt ma ważny podpis Authenticode, aktualizacja musi być
+    podpisana tym samym certyfikatem.
+- **„Rozłącz Wi-Fi” wykonuje teraz `adb usb`** przed rozłączeniem. Port 5555 nie zostaje
+  otwarty w sieci.
+- **Token Home Assistant jest szyfrowany przez Windows DPAPI.** Raport diagnostyczny ukrywa
+  token, adres gniazdka i komendę PC.
+- Argumenty poleceń adb nie są zapisywane do dziennika błędów, bo mogą zawierać tekst
+  ze schowka, np. hasła.
+
+### Dodane — instalacja aplikacji
+
+- Instalacja wielu plików naraz. Split APK instaluje się przez `adb install-multiple`.
+- Paczki APKS, XAPK i APKM są obsługiwane razem z danymi OBB. Rozpakowywanie jest
+  zabezpieczone przed zip-slip.
+- Pliki AAB instaluje bundletool (wymaga Javy 11+).
+- Okno informacji o APK (aapt2): nazwa, wersja, min. i docelowe SDK, architektury,
+  uprawnienia, ikona. Ostrzega, gdy telefon ma za stary Android.
+- Okno „upuść pliki”: pakiety są instalowane, inne pliki i foldery kopiowane do `Download`.
+
+### Dodane — telefon
+
+- Ustawienia telefonu:
+  - skala animacji;
+  - tryb ciemny;
+  - „nie wygaszaj przy ładowaniu”;
+  - DPI i rozdzielczość, z potwierdzeniem i przywróceniem poprzedniej wartości;
+  - reset.
+- Uprawnienia aplikacji: lista uprawnień runtime, nadawanie i odbieranie.
+- Biała lista optymalizacji baterii (Doze).
+- Logcat jednej aplikacji (`logcat --pid`, Android 7+).
+- Powiadomienia o awariach aplikacji (`logcat -b crash`): dymek i zapis szczegółów.
+- Przekierowanie portów: `adb forward` i `adb reverse`.
+- Aktualizacja OTA przez `adb sideload`, z potwierdzeniem.
+- Kondycja baterii: cykle ładowania, pojemność fabryczna i aktualna, procent zużycia,
+  gdy telefon je udostępnia.
+- Gniazdko smart przy limicie ładowania (Shelly Gen1/Gen2+, Tasmota, Home Assistant).
+  - Bez roota wyłącza ładowarkę przy limicie.
+  - Opcjonalnie włącza ją 5% niżej.
+  - Przy zamykaniu programu przywraca zasilanie.
+- Lista Universal Android Debloater (pobierana na żądanie, GPL-3.0): opis i ocena
+  ryzyka pakietu w Menedżerze aplikacji.
+
+### Dodane — narzędzia
+
+- scrcpy:
+  - nagrywanie obrazu z dźwiękiem (MKV);
+  - kamera telefonu;
+  - aplikacja na wirtualnym ekranie (`--new-display`);
+  - tryb OTG.
+
+  Program sprawdza wersję scrcpy i Androida.
+- gnirehtet: internet z PC do telefonu przez USB.
+- Wyszukiwanie telefonów w sieci (`adb mdns services`) z łączeniem lub parowaniem
+  jednym kliknięciem.
+
+### Zmienione
+
+- Wykrywanie telefonów zdarzeniami (`adb track-devices`). Gdy działa, odpytywanie spada
+  z 3 s do 10 s.
+- Nowoczesne powiadomienia Windows 10/11 (WinRT). Można je wyłączyć; po błędach program
+  wraca do dymków. W trybie Portable nie zapisuje nic w rejestrze.
+- „Zapisz diagnostykę”: wersje narzędzi, ścieżki, urządzenia, ustawienia bez sekretów
+  i dziennik błędów programu (`adb_monitor_debug.log`, rotacja przy 1 MB).
+- Błędy w zadaniach w tle i w aktualizacji trafiają do dziennika zamiast być ignorowane.
+- Deinstalator usuwa:
+  - nowe pliki: ścieżki narzędzi, lista UAD, dziennik;
+  - klucz powiadomień w rejestrze;
+  - procesy gnirehtet i aapt2 uruchomione z folderu programu.
+
+### Projekt
+
+- CI na `windows-latest`: PSScriptAnalyzer (błędy) i testy Pester 5 w Windows PowerShell 5.1.
+  Testy sprawdzają:
+  - składnię wszystkich skryptów;
+  - kompletność tłumaczeń;
+  - kodowanie plików;
+  - osadzone pliki w instalatorze;
+  - parsery i reguły bezpieczeństwa.
+- Workflow wydania (tag `v*`): testy, opcjonalne podpisanie, ZIP i plik `.sha256`.
+- `build/Sign-Scripts.ps1` podpisuje `adb_monitor.ps1` certyfikatem Authenticode.
+  Plików `.bat` nie da się podpisać.
+
 ## [2.6.1] — 2026-12-06
 
 Wydanie poprawkowe po audycie technicznym wersji 2.6. Nie dodaje nowych funkcji.

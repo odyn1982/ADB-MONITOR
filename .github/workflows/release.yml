@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run tests
+        shell: powershell
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          Import-Module Pester -MinimumVersion 5.5.0
+          $cfg = New-PesterConfiguration
+          $cfg.Run.Path = 'tests'
+          $cfg.Run.Exit = $true
+          Invoke-Pester -Configuration $cfg
+
+      - name: Sign adb_monitor.ps1 (only when the certificate secrets exist)
+        shell: powershell
+        env:
+          SIGNING_CERT_PFX_BASE64: ${{ secrets.SIGNING_CERT_PFX_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if ($env:SIGNING_CERT_PFX_BASE64) { .\build\Sign-Scripts.ps1 } else { Write-Host 'No signing certificate configured - skipping.' }
+
+      - name: Build installer ZIP and SHA-256
+        id: pack
+        shell: powershell
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          $script = Get-Content -LiteralPath adb_monitor.ps1 -Raw -Encoding UTF8
+          if ($script -notmatch ('\$script:AppVersion\s*=\s*"' + [regex]::Escape($ver) + '"')) { throw "Tag $env:GITHUB_REF_NAME does not match AppVersion in adb_monitor.ps1" }
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          foreach ($f in @('Install_ADB_Monitor.bat', 'adb_monitor.ps1', 'Uninstall_ADB_Monitor.bat', 'INSTRUKCJA.txt', 'README_EN.txt', 'CHANGELOG.md')) {
+            Copy-Item -LiteralPath $f -Destination $stage
+          }
+          Copy-Item -LiteralPath icons -Destination $stage -Recurse
+          New-Item -ItemType Directory -Path (Join-Path $stage 'tools') -Force | Out-Null
+          Copy-Item -LiteralPath tools\README_TOOLS.txt -Destination (Join-Path $stage 'tools')
+          $zip = "ADB_Monitor_v${ver}_Installer.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, (Join-Path (Get-Location) $zip))
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$zip.sha256", "$hash  $zip`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "zip=$zip`n")
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ steps.pack.outputs.zip }}" "${{ steps.pack.outputs.zip }}.sha256" \
+            --title "ADB Monitor $GITHUB_REF_NAME" --notes "See CHANGELOG.md. SHA-256 is published next to the ZIP and verified by the built-in updater."
