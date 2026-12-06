@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.6 (PL / EN) - PEŁNA INSTRUKCJA OBSŁUGI (PL)
+  ADB MONITOR v2.6.1 (PL / EN) - PEŁNA INSTRUKCJA OBSŁUGI (PL)
 ====================================================================
 
 1. CO TO JEST ADB MONITOR?
@@ -20,7 +20,7 @@ podłączone pamięci USB nigdy nie wywołują fałszywych alertów.
 
 2. ZAWARTOŚĆ PACZKI I WYMAGANE NARZĘDZIA
 --------------------------------------------------------------------
-A) Pliki w paczce ADB_Monitor_v2.6_Installer.zip:
+A) Pliki w paczce ADB_Monitor_v2.6.1_Installer.zip:
    - Install_ADB_Monitor.bat    [ZALECANY - instalator graficzny GUI]
      Dwujęzyczny kreator instalacji (PL / EN). Instaluje program bez
      uprawnień administratora, może sam pobrać oficjalne adb.exe od
@@ -73,7 +73,8 @@ B) Zewnętrzne narzędzia Windows:
       * Wskaż w instalatorze (kopiowany do tools\ffmpeg\) lub w Ustawieniach.
 
 C) Pliki i foldery tworzone automatycznie podczas pracy:
-   - adb_path.txt / scrcpy_path.txt : zapamiętane ścieżki do narzędzi.
+   - adb_path.txt / scrcpy_path.txt / ffmpeg_path.txt :
+                                      zapamiętane ścieżki do narzędzi.
    - adb_monitor_config.txt         : język (PL/EN), limit ładowania,
                                       alarm okienkowy, komenda PC,
                                       komendy Shizuku/Porter, repo GitHub.
@@ -167,12 +168,18 @@ Odinstalowanie:
       pole na telefonie (np. długie hasła, kody).
     * Wyślij plik(i) na telefon (adb push -> Download)...
       Wybór jednego lub wielu plików i szybkie przesłanie przez ADB do
-      /sdcard/Download wraz z odświeżeniem skanera mediów.
+      /sdcard/Download wraz z odświeżeniem skanera mediów. Transfer
+      działa w tle (bez limitu czasu i bez blokowania ikony), a wynik
+      dla każdego pliku jest sprawdzany i pokazywany w powiadomieniu.
     * Nagrywaj ekran telefonu (MP4, do 3 min)
       Przycisk Start/Stop — nagrywa ekran telefonu, po zatrzymaniu
-      pobiera gotowy plik MP4 na Pulpit i usuwa plik tymczasowy z telefonu.
+      pobiera gotowy plik MP4 na Pulpit (w tle). Plik tymczasowy jest
+      usuwany z telefonu dopiero PO poprawnym pobraniu — jeśli pobranie
+      się nie uda, nagranie zostaje na telefonie (ścieżka w powiadomieniu).
     * Konwertuj wideo (ffmpeg: GIF / lekki MP4 / MP3)...  (NOWOŚĆ w v2.6)
-      Przekształca nagrania z telefonu na skompresowany MP4 (720p),
+      Przekształca nagrania z telefonu na skompresowany MP4 (krótszy bok
+      maks. 720 px, bez powiększania mniejszych nagrań; nowy plik nigdy
+      nie nadpisuje istniejącego),
       animowany GIF (podgląd na GitHub/Discord) lub ścieżkę audio MP3.
 
   [ADB po Wi-Fi]
@@ -197,7 +204,7 @@ Odinstalowanie:
       miejsce w pamięci wewnętrznej i na karcie SD (df -h).
     * Otwórz konsolę ADB (CMD)      : wiersz poleceń w folderze adb.
     * Zrób zrzut ekranu             : zapisuje PNG na Pulpicie + schowek.
-    * Zainstaluj plik APK...        : instaluje plik .apk (adb install -r).
+    * Zainstaluj plik APK...        : instaluje plik .apk (adb install -r, w tle).
     * Pokaż ekran telefonu (scrcpy) — 4 profile:
         1. Standardowy
         2. Z wyłączonym ekranem telefonu (--turn-screen-off --stay-awake)
@@ -213,7 +220,9 @@ Odinstalowanie:
            - Wyłączanie (pm disable-user --user 0)
            - Odinstalowywanie dla użytkownika (pm uninstall -k --user 0)
            - Włączanie i przywracanie (install-existing + pm enable)
-        2. Szybki eksport APK z telefonu...
+        2. Szybki eksport APK z telefonu... (otwiera Menedżer aplikacji
+           z wyszukiwarką; eksport działa w tle, a niekompletne pliki
+           APK są automatycznie usuwane).
         3. Wyczyść pamięć podręczną aplikacji (pm trim-caches)
         4. Wymuś zatrzymanie bieżącej aplikacji na ekranie.
     * Dziennik błędów / Logi (ROM) — zapis do Pulpit\ADB_Logi z pełnym
@@ -242,6 +251,11 @@ Odinstalowanie:
     * Odcinaj ładowanie sprzętowo w telefonie (tylko root) + Wznów.
       Uwaga: na telefonach BEZ roota Android blokuje zapis do plików
       jądra (sysfs), dlatego tę opcję należy zostawić wyłączoną.
+      WAŻNE: odcięcie sprzętowe jest zapisywane w telefonie i trwa do
+      czasu wznowienia (Wznów ładowanie) albo restartu telefonu. ADB
+      Monitor sam wznawia ładowanie przy zamknięciu programu oraz po
+      ponownym podłączeniu tego samego telefonu (gdy poziom baterii
+      spadł poniżej limitu).
 
   [Shizuku / Porter / SD Maid SE]
     * Sprawdza status Shizuku, Porter (https://github.com/d4rken-org/porter)

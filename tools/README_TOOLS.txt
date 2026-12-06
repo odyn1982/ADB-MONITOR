@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.6 — FOLDER NARZĘDZI / TOOLS FOLDER (tools\)
+  ADB MONITOR v2.6.1 — FOLDER NARZĘDZI / TOOLS FOLDER (tools\)
 ====================================================================
 
 [PL] Jak działa folder tools\?
@@ -9,13 +9,14 @@ ADB Monitor automatycznie wykrywa narzędzia umieszczone tutaj
 samodzielnie również z pendrive'a w trybie Portable):
 
   tools\adb\      -> JEDYNA, najnowsza kopia adb.exe (+ AdbWinApi.dll,
-                     AdbWinUsbApi.dll, libwinpthread-1.dll oraz fastboot.exe
+                     AdbWinUsbApi.dll, opcjonalnie libwinpthread-1.dll oraz fastboot.exe
                      i mke2fs/make_f2fs, jeśli pochodzą z Platform-Tools).
                      Instalator porównuje wersje (adb version) między
                      wskazanym/pobranym adb.exe a adb.exe z paczki scrcpy
                      i kopiuje tutaj wyłącznie najnowszą wersję.
-  tools\scrcpy\   -> scrcpy.exe + scrcpy-server + SDL2.dll + biblioteki
-                     avcodec/avformat/avutil/swresample/swscale + libusb
+  tools\scrcpy\   -> scrcpy.exe + scrcpy-server + wszystkie biblioteki DLL
+                     z folderu scrcpy (SDL2/SDL3, avcodec/avformat/avutil,
+                     swresample/swscale, libusb itd.) z wyjątkiem AdbWin*.dll
                      (BEZ duplikatu adb.exe!) oraz scrcpy_run.bat do
                      ręcznego uruchamiania scrcpy ze wspólnym tools\adb\adb.exe.
   tools\ffmpeg\   -> ffmpeg.exe (+ opcjonalnie ffprobe.exe oraz DLL,
@@ -37,13 +38,14 @@ priority than the system PATH, making both standard and Portable USB
 setups completely self-contained):
 
   tools\adb\      -> SINGLE newest adb.exe (+ AdbWinApi.dll,
-                     AdbWinUsbApi.dll, libwinpthread-1.dll plus fastboot.exe
+                     AdbWinUsbApi.dll, optional libwinpthread-1.dll plus fastboot.exe
                      and mke2fs/make_f2fs when installed from Platform-Tools).
                      The installer compares versions (adb version) between
                      selected/downloaded adb.exe and scrcpy's bundled adb.exe
                      and keeps only the newest version here.
-  tools\scrcpy\   -> scrcpy.exe + scrcpy-server + SDL2.dll + avcodec /
-                     avformat / avutil / swresample / swscale / libusb DLLs
+  tools\scrcpy\   -> scrcpy.exe + scrcpy-server + every DLL from the scrcpy
+                     folder (SDL2/SDL3, avcodec/avformat/avutil, swresample/
+                     swscale, libusb, etc.) except AdbWin*.dll
                      (NO duplicate adb.exe!) plus scrcpy_run.bat for manual
                      launches using the shared tools\adb\adb.exe.
   tools\ffmpeg\   -> ffmpeg.exe (+ optional ffprobe.exe and DLLs

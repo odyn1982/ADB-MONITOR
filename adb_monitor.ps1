@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# ADB Monitor v2.6 (PL / EN) - Full Edition
+# ADB Monitor v2.6.1 (PL / EN) - Full Edition
 # ============================================================
 param(
     [string]$Language = ""
@@ -9,11 +9,17 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # Prevent running multiple instances simultaneously
+# Local\ = per Windows session (a second logged-on user can run their own copy).
+# After a self-update the previous instance may still be shutting down: wait briefly instead of exiting at once.
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, "Global\ADBMonitorTrayApp", [ref]$createdNew)
-if (-not $createdNew) { exit }
+$mutex = New-Object System.Threading.Mutex($true, "Local\ADBMonitorTrayApp", [ref]$createdNew)
+if (-not $createdNew) {
+    $gotMutex = $false
+    try { $gotMutex = $mutex.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $gotMutex = $true }
+    if (-not $gotMutex) { $mutex.Dispose(); exit }
+}
 
-$script:AppVersion          = "2.6"
+$script:AppVersion          = "2.6.1"
 $script:AdbConfigFile       = Join-Path $PSScriptRoot "adb_path.txt"
 $script:ScrcpyConfigFile    = Join-Path $PSScriptRoot "scrcpy_path.txt"
 $script:FfmpegConfigFile    = Join-Path $PSScriptRoot "ffmpeg_path.txt"
@@ -68,10 +74,17 @@ $script:FfmpegSrcFile       = $null
 $script:FfmpegDstFile       = $null
 $script:FfmpegOutFile       = $null
 $script:FfmpegErrFile       = $null
+$script:BgTasks             = New-Object System.Collections.Generic.List[object]
+$script:ChargeCutoffSerial  = $null
+$script:ChargeCutoffReconnect = $false
+$script:SelfUpdateRunning   = $false
+$script:ExitRequested       = $false
+$script:BgTimer             = $null
+$script:BgPolling           = $false
 $script:IsUpdating          = $false
 $script:DeviceCaps          = $null
 $script:CapsSerial          = ""
-$script:IsPortable          = (Test-Path (Join-Path $PSScriptRoot "Start_ADB_Monitor.bat"))
+$script:IsPortable          = (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Start_ADB_Monitor.bat"))
 
 # Default language from Windows UI culture (auto PL or EN)
 $uiTwoLetter = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName.ToUpper()
@@ -288,7 +301,9 @@ $script:Strings = @{
         RecSavedTitle            = "Zapisano nagranie ekranu!"
         RecSavedBody             = "{0} ({1}) zapisano na Pulpicie."
         RecErrTitle              = "Nagrywanie ekranu - Błąd"
-        RecErrPull               = "Nie udało się pobrać pliku wideo z telefonu (sprawdź czy ekran był odblokowany)."
+        RecPullKept              = "Nie udało się pobrać nagrania ({0}). Plik pozostał na telefonie: {1}"
+        BgBusyUpdate             = "Trwa operacja w tle (wysyłanie / instalacja / pobieranie APK). Poczekaj na jej zakończenie i spróbuj ponownie."
+        UpdCopyFailed            = "Nie udało się podmienić plików ADB Monitor (prawdopodobnie zablokowane przez antywirusa lub inny proces).`r`n`r`nSzczegóły: {0}`r`n`r`nPoprzednia wersja pozostała bez zmian."
         DevInfoTitle             = "Informacje o urządzeniu"
         DevInfoFetching          = "Pobieranie informacji o telefonie..."
         DevInfoStorage           = "Pamięć wewnętrzna / Karta SD (df -h)"
@@ -728,7 +743,9 @@ $script:Strings = @{
         RecSavedTitle            = "Screen recording saved!"
         RecSavedBody             = "{0} ({1}) saved to Desktop."
         RecErrTitle              = "Screen Recording - Error"
-        RecErrPull               = "Could not pull video file from phone (make sure the screen was unlocked)."
+        RecPullKept              = "Could not download the recording ({0}). The file was kept on the phone: {1}"
+        BgBusyUpdate             = "A background operation is running (push / install / APK export). Wait for it to finish and try again."
+        UpdCopyFailed            = "Could not replace ADB Monitor files (probably locked by antivirus or another process).`r`n`r`nDetails: {0}`r`n`r`nThe previous version was left unchanged."
         DevInfoTitle             = "Device Information"
         DevInfoFetching          = "Fetching device info..."
         DevInfoStorage           = "Internal Storage / SD Card (df -h)"
@@ -972,15 +989,15 @@ function T([string]$key, [object[]]$fmtArgs = @()) {
 
 # --- Load and save settings ---
 function Load-MonitorConfig {
-    if (-not (Test-Path $script:MonitorConfigFile)) { return }
+    if (-not (Test-Path -LiteralPath $script:MonitorConfigFile)) { return }
     try {
-        foreach ($line in (Get-Content $script:MonitorConfigFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        foreach ($line in (Get-Content -LiteralPath $script:MonitorConfigFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
             if ($line -match '^\s*([^=]+)=(.*)$') {
                 $k = $matches[1].Trim()
                 $v = $matches[2].Trim()
                 switch ($k) {
                     "Language"            { $u = $v.ToUpper(); if ($u -eq "PL" -or $u -eq "EN") { $script:Lang = $u } }
-                    "ChargeLimit"         { $n = 0; if ([int]::TryParse($v, [ref]$n)) { $script:ChargeLimit = $n } }
+                    "ChargeLimit"         { $n = 0; if ([int]::TryParse($v, [ref]$n) -and @(0, 75, 80, 85, 90, 95) -contains $n) { $script:ChargeLimit = $n } }
                     "AutoChargeCutoff"    { $script:AutoChargeCutoff = ($v -eq "1" -or $v -eq "True") }
                     "ChargeLimitPopup"    { $script:ChargeLimitPopup = ($v -eq "1" -or $v -eq "True") }
                     "ChargeCutoffHook"    { $script:ChargeCutoffHook = $v }
@@ -1007,7 +1024,7 @@ function Save-MonitorConfig {
             "PorterCommand=$($script:PorterCommand)",
             "GitHubRepo=$($script:GitHubRepo)"
         )
-        Set-Content -Path $script:MonitorConfigFile -Value $lines -Force -Encoding UTF8
+        Set-Content -LiteralPath $script:MonitorConfigFile -Value $lines -Force -Encoding UTF8
     } catch {}
 }
 
@@ -1084,7 +1101,7 @@ function ConvertTo-AsciiTranslit([string]$text) {
 
 # --- Windows Autostart helper ---
 function Test-WindowsAutostart {
-    return (Test-Path $script:StartupShortcutPath)
+    return (Test-Path -LiteralPath $script:StartupShortcutPath)
 }
 
 function Set-WindowsAutostart([bool]$enable) {
@@ -1109,13 +1126,13 @@ function Set-WindowsAutostart([bool]$enable) {
             $sc.WindowStyle = 7
             $sc.Description = "ADB Monitor v$($script:AppVersion)"
             $icoCandidate = Join-Path $PSScriptRoot "icons\usb-connected-256.ico"
-            if (-not (Test-Path $icoCandidate)) { $icoCandidate = Join-Path $PSScriptRoot "usb-connected-256.ico" }
-            if (Test-Path $icoCandidate) { $sc.IconLocation = $icoCandidate }
+            if (-not (Test-Path -LiteralPath $icoCandidate)) { $icoCandidate = Join-Path $PSScriptRoot "usb-connected-256.ico" }
+            if (Test-Path -LiteralPath $icoCandidate) { $sc.IconLocation = $icoCandidate }
             $sc.Save()
             Show-Balloon (T "AutostartTitle") (T "AutostartOn") ([System.Windows.Forms.ToolTipIcon]::Info)
         } else {
-            if (Test-Path $script:StartupShortcutPath) {
-                Remove-Item $script:StartupShortcutPath -Force -ErrorAction Stop
+            if (Test-Path -LiteralPath $script:StartupShortcutPath) {
+                Remove-Item -LiteralPath $script:StartupShortcutPath -Force -ErrorAction Stop
             }
             Show-Balloon (T "AutostartTitle") (T "AutostartOff") ([System.Windows.Forms.ToolTipIcon]::Info)
         }
@@ -1190,6 +1207,24 @@ $script:IconDisconnectedBase64 = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AA
 $script:IconUsbNoAdbBase64     = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADIklEQVR42q2Xv2sVQRDHP3v3EjUSE3+S+KOIYCEoltYiQUsr/wCbVGlFjT9A0FawSSOGFHZJI2gjmMJG/QMsVNDKqESjYKLmvbuxuFkyrHv37vLewrL3dmdnvzs78515jkgTaDnoCMwAV4E2W2sDwCMHU15nKNDqomAbsJPe2lDVYjcAouMKMAvkgDPzuY5JsC8HpoCDQNYLAN9WHdxscm2BCwpA+gEgkeIp9gCDqvQv8EXX9wM79DsDPgFpHcXdADjzFAI8AY7p3EsHZ3RxFjivMsvAiW6mb2oB3wa1ew+33j5gZGq3uhbwbcQ43C4zP2zmRyP7+gJAgAfAuP5+b9YWgLcq80N5w/UTgANyBzdKhO5HoiDpCYAUh1olqRTvmxinzAwPJMZS1gGdVFijDIBzIFKEGnr79YqLZJELeJLaUF2uFgAV9JztQ25c4KkeVNfBJnQ8IpA6aIterIq9nBSks13gsRTIMx230v3e5wLDqttVAWjpeEs3to2yjva2+Q67XcsDHfdUd1rldAi0BN4p+vD2ufas5La5OdjOZwLLopnRWiEpSZ+ecFwkLH105EH2S8x6uCdRshr5L8nEEk9JegVYBc4BcyrTUdJJgEXgLPA52BMCIerI5glGBb4Zk3sztgVOG/mHxswLorlA4LjAutnrx3WBwyFJtUrYL+apKTAJvBIYcHBJihQ8DFw06XdSE5M0yQnWArsFvgfobUjN2FuIYTqB6cBZu1qgCQAbUnc0WhLTr5hwzYPIKQWQNKwHPIudUvOmxvQnjfM5aK657hMsqtlTszfVcS7Cnn15Ak8yi2p67/GXBW7rt5+bD8iqMYBYGOb6tkeN/LS55YyZ32fCMN8qgJWIBUTgtRSZcdo4pXfM6wIHBJaCPV7HmsChOgBGBL6WRIEE1gkBrkTkvcwvKf4ndI2CP9rzyJ+KXP8bSEBYvkraG6FgHz0bwFoQTZsAtGpJXVEFPTNcL6YnJQeEScnu8QXqkoOfeoZUFSROYEzgTQ+FSNg/CEz4gqeq7kc268Ex4K5muCHl96QGyYhaogP8Bl4A1xx8jJVk/wBxmn/o7+g0jgAAAABJRU5ErkJggg=="
 $script:IconWarningBase64      = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEZ0lEQVR42q3XT4hkVxUG8N+9r/703+lhguCMBJOoETeGGBBBEBoXrqJuMgunUQaEcZdNUEwwMxMhAXdmk03UYGey6IiQRQTJohcSd650DI4iAUNAEZxJqqu7qt57x0W97q7pru6uTubBpXi37j33O+d+55zvJVOe2NRKq8pY94xlP9YzctonYUFb3410yZW4qpWuKw8ua51gpCtblLB8SgA9ZISF45a1TjATEsJ/feAlSS0kSTT/181vPrCvxhXZBVQfBwAF+F9a8+xpAhCv+rbChQmwHxFA42H82qK2cwY6loSegU/7N3jPJ8ybN0CobHl/D/pJhmegEknYFmpvmvcX3NT2alpVplWl7CX8VXYTm85ro2p2uxcR2GVEB53mrT0x35b23junMZlP8P+gDysWZYsyzkysW96bT866PYvvs0QgJgz1hCUv6znfwP7HBIDf+NAtI4Hb5oyMZgPRmokDIWmp0yU/mbroO16ckgX5eP6fACDGh+9f0ZwiNnTclJ0Tzou9HH9I9nazdnd+uI8vHB2N6QCWpUREMmi21umK/jGOHCo2cUPd7B0mIi5MB9Ga6vljTc1OPmcw9ivW/U5W3cWL4/nzoB1k98eGIl00ipDSgcJ0l7EIyTXJAzq6NnQ9blsty+aYndvYQaU2Jxva1Pct/7LlmpgEcXcaXlOk62ptP3LW47aVUkOmvsrWCaNvZMvAlrLpGtmO0opVc55L19Vev/vMNBn6RMSmlve9o+Ohhkh5xpCHlmQO2w0rGv5oofQfyz6Tvqk/eRV58vKbur4grKjkU9x3bU5SuqXnp0JPqwEVklrGsjtWTq6EpSzN6PV+uQqhUruc1jwr+QbKA/DH6mJ81eloAGcPVMCTj68sKWx7Pn3XH8HIF7QUYk8vjG0ODts9XAf60pQeMCk00kSFrMxr6fmT+z0XV2UPe0DhxSaR873rhqHWkZU0DB+brwyFy1ZViYh1L1uwoKeSFeL4gjwrw1mQDd0SRlqSWmlJYeBqWvPn5vAnnbFqSynfG0Ey9ryLHb818ojwhGxoRduH3rbmZxFSrPu8thf0VbOqoVkjEAqM3EiX7aQ1b9h2UeU9fB/hmiT7hY75Jv/TvQSQDdXm/TLWfQXS97zhnx5xyd9SEj7rh5Z8VV8pze79dAALTfmYVEVjcbGi6814xWPgSz4QxGu+qOu6LdVpDz86AgeldJYMVThn3u/jhi+nVaXXZeEVhU6T8ekYaRO6hzPicBqOZVU9xUBhqNZ1n8Jb8ZofGPmaRY/qzeR9KA8DONyMfq7rPn/X8anmizAfKEXjptNtYO4030rHNakCtdvaHkwX3ZnajBIRG4r0pAHesiirlQ0f9keW1GrbSjuqIw7fXx9GliRspovuxIbiaD3whDpCMvKMO95xRkchNe1pPMaFOEtasmKvMO+O3HBmdyzr6HtX5akIyc1jFNGuKkpJxK980oLnha+rLai1G3GSTtDRIdSSUmFb9gdbnk6XvTtNkv0fecutj49VUfQAAAAASUVORK5CYII="
 
+Add-Type -Namespace AdbMonitor -Name NativeIcon -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+public static extern bool DestroyIcon(System.IntPtr hIcon);
+'@ -ErrorAction SilentlyContinue
+
+# Icon.FromHandle() does not own the HICON: clone it into a managed icon and destroy the native handle
+function ConvertTo-OwnedIcon([System.Drawing.Bitmap]$bmp) {
+    $hIcon = $bmp.GetHicon()
+    try {
+        $tmp = [System.Drawing.Icon]::FromHandle($hIcon)
+        $owned = $tmp.Clone()
+        $tmp.Dispose()
+        return $owned
+    } finally {
+        try { [void][AdbMonitor.NativeIcon]::DestroyIcon($hIcon) } catch {}
+    }
+}
+
 function New-DotIcon([System.Drawing.Color]$color) {
     $bmp = New-Object System.Drawing.Bitmap(16, 16)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -1198,7 +1233,7 @@ function New-DotIcon([System.Drawing.Color]$color) {
     $g.FillEllipse($brush, 2, 2, 12, 12)
     $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 1)
     $g.DrawEllipse($pen, 2, 2, 12, 12)
-    $ico = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+    $ico = ConvertTo-OwnedIcon $bmp
     $g.Dispose(); $brush.Dispose(); $pen.Dispose(); $bmp.Dispose()
     return $ico
 }
@@ -1208,7 +1243,7 @@ function Load-TrayIcon([string[]]$fileNames, [string]$fallbackBase64, [System.Dr
         foreach ($dir in @($PSScriptRoot, (Join-Path $PSScriptRoot "icons"))) {
             if (-not $dir) { continue }
             $p = Join-Path $dir $fn
-            if (Test-Path $p) {
+            if (Test-Path -LiteralPath $p) {
                 try { return (New-Object System.Drawing.Icon($p, 32, 32)) } catch {}
             }
         }
@@ -1218,7 +1253,7 @@ function Load-TrayIcon([string[]]$fileNames, [string]$fallbackBase64, [System.Dr
             $bytes = [Convert]::FromBase64String($fallbackBase64)
             $ms = New-Object System.IO.MemoryStream(,$bytes)
             $bmp = New-Object System.Drawing.Bitmap($ms)
-            $ico = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+            $ico = ConvertTo-OwnedIcon $bmp
             $bmp.Dispose()
             $ms.Dispose()
             return $ico
@@ -1249,7 +1284,7 @@ function Select-ExeManual([string]$title, [string]$filter, [string]$configFile) 
                     $toSave = $fileFull.Substring($rootFull.Length)
                 }
             } catch {}
-            Set-Content -Path $configFile -Value $toSave -Force -Encoding UTF8
+            Set-Content -LiteralPath $configFile -Value $toSave -Force -Encoding UTF8
             return $chosen
         }
         return $null
@@ -1259,11 +1294,12 @@ function Select-ExeManual([string]$title, [string]$filter, [string]$configFile) 
 }
 
 function Find-Adb {
-    if (Test-Path $script:AdbConfigFile) {
-        $saved = (Get-Content $script:AdbConfigFile -First 1 -Encoding UTF8).Trim()
+    if (Test-Path -LiteralPath $script:AdbConfigFile) {
+        $saved = [string](Get-Content -LiteralPath $script:AdbConfigFile -First 1 -Encoding UTF8)
+        $saved = $saved.Trim()
         if ($saved) {
             if (-not [System.IO.Path]::IsPathRooted($saved)) { $saved = Join-Path $PSScriptRoot $saved }
-            if (Test-Path $saved) { $script:AdbPath = $saved; return $true }
+            if (Test-Path -LiteralPath $saved) { $script:AdbPath = $saved; return $true }
         }
     }
 
@@ -1275,7 +1311,7 @@ function Find-Adb {
         (Join-Path $PSScriptRoot "adb.exe")
     )
     foreach ($path in $localCandidates) {
-        if ($path -and (Test-Path $path)) { $script:AdbPath = $path; return $true }
+        if ($path -and (Test-Path -LiteralPath $path)) { $script:AdbPath = $path; return $true }
     }
 
     $cmd = Get-Command adb -ErrorAction SilentlyContinue
@@ -1291,7 +1327,7 @@ function Find-Adb {
         "$env:USERPROFILE\Desktop\platform-tools\adb.exe"
     )
     foreach ($path in $systemCandidates) {
-        if ($path -and (Test-Path $path)) { $script:AdbPath = $path; return $true }
+        if ($path -and (Test-Path -LiteralPath $path)) { $script:AdbPath = $path; return $true }
     }
 
     [System.Windows.Forms.MessageBox]::Show(
@@ -1307,11 +1343,12 @@ function Find-Adb {
 }
 
 function Find-Scrcpy([bool]$allowPrompt = $true) {
-    if (Test-Path $script:ScrcpyConfigFile) {
-        $saved = (Get-Content $script:ScrcpyConfigFile -First 1 -Encoding UTF8).Trim()
+    if (Test-Path -LiteralPath $script:ScrcpyConfigFile) {
+        $saved = [string](Get-Content -LiteralPath $script:ScrcpyConfigFile -First 1 -Encoding UTF8)
+        $saved = $saved.Trim()
         if ($saved) {
             if (-not [System.IO.Path]::IsPathRooted($saved)) { $saved = Join-Path $PSScriptRoot $saved }
-            if (Test-Path $saved) { $script:ScrcpyPath = $saved; return $true }
+            if (Test-Path -LiteralPath $saved) { $script:ScrcpyPath = $saved; return $true }
         }
     }
 
@@ -1323,7 +1360,7 @@ function Find-Scrcpy([bool]$allowPrompt = $true) {
     )
     if ($adbDir) { $localCandidates += (Join-Path $adbDir "scrcpy.exe") }
     foreach ($path in $localCandidates) {
-        if ($path -and (Test-Path $path)) { $script:ScrcpyPath = $path; return $true }
+        if ($path -and (Test-Path -LiteralPath $path)) { $script:ScrcpyPath = $path; return $true }
     }
 
     $cmd = Get-Command scrcpy -ErrorAction SilentlyContinue
@@ -1334,7 +1371,7 @@ function Find-Scrcpy([bool]$allowPrompt = $true) {
         "$env:USERPROFILE\Downloads\scrcpy\scrcpy.exe"
     )
     foreach ($path in $systemCandidates) {
-        if ($path -and (Test-Path $path)) { $script:ScrcpyPath = $path; return $true }
+        if ($path -and (Test-Path -LiteralPath $path)) { $script:ScrcpyPath = $path; return $true }
     }
 
     if (-not $allowPrompt) { return $false }
@@ -1344,11 +1381,12 @@ function Find-Scrcpy([bool]$allowPrompt = $true) {
 }
 
 function Find-Ffmpeg([bool]$allowPrompt = $true) {
-    if (Test-Path $script:FfmpegConfigFile) {
-        $saved = (Get-Content $script:FfmpegConfigFile -First 1 -Encoding UTF8).Trim()
+    if (Test-Path -LiteralPath $script:FfmpegConfigFile) {
+        $saved = [string](Get-Content -LiteralPath $script:FfmpegConfigFile -First 1 -Encoding UTF8)
+        $saved = $saved.Trim()
         if ($saved) {
             if (-not [System.IO.Path]::IsPathRooted($saved)) { $saved = Join-Path $PSScriptRoot $saved }
-            if (Test-Path $saved) { $script:FfmpegPath = $saved; return $true }
+            if (Test-Path -LiteralPath $saved) { $script:FfmpegPath = $saved; return $true }
         }
     }
 
@@ -1358,7 +1396,7 @@ function Find-Ffmpeg([bool]$allowPrompt = $true) {
         (Join-Path $PSScriptRoot "ffmpeg.exe")
     )
     foreach ($path in $localCandidates) {
-        if ($path -and (Test-Path $path)) { $script:FfmpegPath = $path; return $true }
+        if ($path -and (Test-Path -LiteralPath $path)) { $script:FfmpegPath = $path; return $true }
     }
 
     $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
@@ -1370,7 +1408,7 @@ function Find-Ffmpeg([bool]$allowPrompt = $true) {
         "$env:USERPROFILE\Downloads\ffmpeg\bin\ffmpeg.exe"
     )
     foreach ($path in $systemCandidates) {
-        if ($path -and (Test-Path $path)) { $script:FfmpegPath = $path; return $true }
+        if ($path -and (Test-Path -LiteralPath $path)) { $script:FfmpegPath = $path; return $true }
     }
 
     if (-not $allowPrompt) { return $false }
@@ -1379,9 +1417,21 @@ function Find-Ffmpeg([bool]$allowPrompt = $true) {
     return $false
 }
 
-if (-not (Find-Adb)) { exit }
+if (-not (Find-Adb)) {
+    try { $mutex.ReleaseMutex() } catch {}
+    $mutex.Dispose()
+    exit
+}
 
 # --- Silent ADB execution ---
+function Get-TaskText($task, [int]$waitMs = 2000) {
+    if ($null -eq $task) { return "" }
+    try {
+        if ($task.Wait($waitMs)) { return [string]$task.Result }
+    } catch {}
+    return ""
+}
+
 function Invoke-Adb([string]$arguments, [int]$timeoutMs = 4000, [bool]$includeError = $false) {
     $p = $null
     try {
@@ -1390,14 +1440,19 @@ function Invoke-Adb([string]$arguments, [int]$timeoutMs = 4000, [bool]$includeEr
         $psi.Arguments = $arguments
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $p = [System.Diagnostics.Process]::Start($psi)
         $outTask = $p.StandardOutput.ReadToEndAsync()
         $errTask = $p.StandardError.ReadToEndAsync()
         if ($p.WaitForExit($timeoutMs)) {
-            if ($includeError) { return ($outTask.Result + "`n" + $errTask.Result).Trim() }
-            return $outTask.Result
+            # A freshly spawned adb server may keep the pipe open: never block on .Result without a limit
+            $outTxt = Get-TaskText $outTask
+            $errTxt = Get-TaskText $errTask
+            if ($includeError) { return ($outTxt + "`n" + $errTxt).Trim() }
+            return $outTxt
         } else {
             try { $p.Kill() } catch {}
             return "TIMEOUT"
@@ -1407,6 +1462,93 @@ function Invoke-Adb([string]$arguments, [int]$timeoutMs = 4000, [bool]$includeEr
     } finally {
         if ($p) { try { $p.Dispose() } catch {} }
     }
+}
+
+# --- Background adb jobs (long push / pull / install never block the tray UI thread) ---
+# A "chain" runs adb commands one after another as hidden processes (output redirected to files)
+# and is polled by the separate 1.5-second $script:BgTimer through Update-BackgroundAdbTasks.
+function Start-AdbChainStep($task) {
+    $argStr = $task.ArgList[$task.Index]
+    $id = [guid]::NewGuid().ToString("N")
+    $task.OutFile = Join-Path $env:TEMP "adb_monitor_bg_$id.out"
+    $task.ErrFile = Join-Path $env:TEMP "adb_monitor_bg_$id.err"
+    $task.Proc = Start-Process -FilePath $script:AdbPath -ArgumentList $argStr -RedirectStandardOutput $task.OutFile -RedirectStandardError $task.ErrFile -WindowStyle Hidden -PassThru
+    if ($task.Proc) { try { $null = $task.Proc.Handle } catch {} }
+}
+
+function Start-AdbChain([string]$kind, [string[]]$argList, [hashtable]$ctx) {
+    if (-not $argList -or $argList.Count -eq 0) { return $null }
+    $task = @{
+        Kind    = $kind
+        ArgList = @($argList)
+        Index   = 0
+        Results = New-Object System.Collections.Generic.List[object]
+        Ctx     = $ctx
+        Proc    = $null
+        OutFile = $null
+        ErrFile = $null
+    }
+    Start-AdbChainStep $task
+    $script:BgTasks.Add($task)
+    return $task
+}
+
+function Read-BgFileText([string]$path) {
+    if (-not $path -or -not (Test-Path -LiteralPath $path)) { return "" }
+    try { return [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) } catch { return "" }
+}
+
+function Test-AdbTransferOk($result) {
+    if ($null -eq $result) { return $false }
+    $txt = [string]$result.Text
+    return (($result.ExitCode -eq 0 -or $null -eq $result.ExitCode) -and $txt -match '(?i)\b(pushed|pulled)\b' -and $txt -notmatch '(?i)\berror:|failed to|no devices|device offline|not found')
+}
+
+function Stop-AllBackgroundAdbTasks {
+    foreach ($task in @($script:BgTasks)) {
+        try { if ($task.Proc -and -not $task.Proc.HasExited) { $task.Proc.Kill() } } catch {}
+        try { if ($task.Proc) { $task.Proc.Dispose() } } catch {}
+        foreach ($f in @($task.OutFile, $task.ErrFile)) {
+            if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+        }
+        # Interrupted pulls: drop partial local files (the phone copy of a recording is kept)
+        $partials = @()
+        if ($task.Kind -eq "recpull") { $partials = @($task.Ctx.Local) }
+        elseif ($task.Kind -eq "apkpull") { $partials = @($task.Ctx.Targets) }
+        foreach ($pf in $partials) {
+            if ($pf -and (Test-Path -LiteralPath $pf)) { Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    $script:BgTasks.Clear()
+}
+
+function Update-BackgroundAdbTasks {
+    foreach ($task in @($script:BgTasks)) {
+        $p = $task.Proc
+        if ($p -and -not $p.HasExited) { continue }
+        $exitCode = $null
+        if ($p) { try { $exitCode = $p.ExitCode } catch {}; try { $p.Dispose() } catch {} }
+        $txt = ((Read-BgFileText $task.OutFile) + "`n" + (Read-BgFileText $task.ErrFile)).Trim()
+        foreach ($f in @($task.OutFile, $task.ErrFile)) {
+            if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+        }
+        if (-not $p) { $txt = "ERROR" }
+        $task.Results.Add(@{ Args = $task.ArgList[$task.Index]; Text = $txt; ExitCode = $exitCode })
+        $task.Proc = $null
+        $task.Index++
+        if ($task.Index -lt $task.ArgList.Count) {
+            try { Start-AdbChainStep $task; continue } catch {
+                $task.Results.Add(@{ Args = ""; Text = $_.Exception.Message; ExitCode = -1 })
+            }
+        }
+        [void]$script:BgTasks.Remove($task)
+        try { Complete-AdbChain $task } catch {}
+    }
+}
+
+function Test-BackgroundAdbBusy([string]$kind) {
+    foreach ($task in $script:BgTasks) { if ($task.Kind -eq $kind) { return $true } }
+    return $false
 }
 
 # --- Detect Android phones on USB (excluding flash drives and disks) ---
@@ -1633,7 +1775,7 @@ function Get-BatteryTelemetry([string]$serial) {
 
     if ($null -ne $volts) { $detailParts += ("{0:F2}V" -f $volts) }
     if ($null -ne $tempC) { $detailParts += ("{0:F1}°C" -f $tempC) }
-    if ($script:ChargeCutoffActive) { $detailParts += (T "BatCutoffActive") }
+    if ($script:ChargeCutoffActive -and $script:ChargeCutoffSerial -eq $serial) { $detailParts += (T "BatCutoffActive") }
 
     return @{
         Level      = $level
@@ -1659,7 +1801,7 @@ function Set-PhoneChargingState([string]$serial, [bool]$enable) {
     $useDirectRoot = ($script:DeviceCaps -and $script:DeviceCaps.Serial -eq $serial -and $script:DeviceCaps.RootMethod -eq "adb root")
     $sh = if ($useDirectRoot) { $inner } else { "su -c '$inner'" }
     $res = Invoke-Adb "-s `"$serial`" shell `"$sh`"" 5000 $true
-    if ($res -match 'OK(:(\S+))?') {
+    if ($res -cmatch '(?m)^OK(:(\S+))?\s*$') {
         return @{ Success = $true; Node = $matches[2] }
     }
     if ($res -match 'not found|Permission denied|inaccessible|denied') {
@@ -1671,7 +1813,8 @@ function Set-PhoneChargingState([string]$serial, [bool]$enable) {
 function Invoke-ChargeLimitHook {
     if (-not $script:ChargeCutoffHook) { return $false }
     try {
-        Start-Process "cmd.exe" -ArgumentList "/c $($script:ChargeCutoffHook)" -WindowStyle Hidden
+        # /s /c "..." keeps the user's own quotes intact (e.g. "C:\Program Files\x.exe" "arg with space")
+        Start-Process "cmd.exe" -ArgumentList "/s /c `"$($script:ChargeCutoffHook)`"" -WindowStyle Hidden
         return $true
     } catch {
         return $false
@@ -1682,12 +1825,28 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
     if ($null -eq $batInfo -or -not $serial) { return }
     $limit = $script:ChargeLimit
 
+    # Phone that was cut off earlier came back (after unplug / app restart): if it is below the limit, re-enable charging now
+    if ($script:ChargeCutoffActive -and $script:ChargeCutoffSerial -eq $serial -and $script:ChargeCutoffReconnect) {
+        $script:ChargeCutoffReconnect = $false
+        if ($limit -le 0 -or $batInfo.Level -lt $limit) {
+            $resNow = Set-PhoneChargingState $serial $true
+            if ($resNow.Success) {
+                $script:ChargeCutoffActive = $false
+                $script:ChargeCutoffSerial = $null
+                $script:ChargeLimitNotified = $false
+                Show-Balloon (T "BatResumedTitle") (T "BatResumedBody" @($batInfo.Level, $limit)) ([System.Windows.Forms.ToolTipIcon]::Info)
+                return
+            }
+        }
+    }
+
     if (-not $batInfo.IsCharging -and -not $batInfo.IsFull) {
         if (-not $script:ChargeCutoffActive) { $script:ChargeLimitNotified = $false }
-        if ($script:ChargeCutoffActive -and $limit -gt 0 -and $batInfo.Level -le ($limit - 5)) {
+        if ($script:ChargeCutoffActive -and $script:ChargeCutoffSerial -eq $serial -and $limit -gt 0 -and $batInfo.Level -le ($limit - 5)) {
             $res = Set-PhoneChargingState $serial $true
             if ($res.Success) {
                 $script:ChargeCutoffActive = $false
+                $script:ChargeCutoffSerial = $null
                 $script:ChargeLimitNotified = $false
                 Show-Balloon (T "BatResumedTitle") (T "BatResumedBody" @($batInfo.Level, $limit)) ([System.Windows.Forms.ToolTipIcon]::Info)
             }
@@ -1712,6 +1871,7 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
             $cut = Set-PhoneChargingState $serial $false
             if ($cut.Success) {
                 $script:ChargeCutoffActive = $true
+                $script:ChargeCutoffSerial = $serial
                 $cutSucceeded = $true
                 Show-Balloon (T "LimitReachedTitle" @($limit)) (T "LimitReachedRootBody" @($batInfo.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
             } else {
@@ -1979,6 +2139,26 @@ function Invoke-CheckAndReconnectBridge([bool]$autoMode = $false) {
     $st = Get-PrivilegeBridgeStatus $serial
     Update-BridgeMenuStatus $st
     if ($null -eq $st) { return }
+
+    if ($autoMode) {
+        # Called from the 3-second timer: start the bridge as a background adb job (no 10-40 s tray freeze)
+        if (Test-BackgroundAdbBusy "bridge") { return }
+        $kindToStart = $null
+        if (($st.PorterPackage -or $script:PorterCommand) -and -not $st.PorterRunning -and -not $st.ShizukuRunning) { $kindToStart = "Porter" }
+        elseif (($st.ShizukuInstalled -or $script:ShizukuCommand) -and -not $st.ShizukuRunning) { $kindToStart = "Shizuku" }
+        if (-not $kindToStart) { return }
+        $isPorterAuto = ($kindToStart -eq "Porter")
+        $cmdAuto = if ($isPorterAuto) { $script:PorterCommand } else { $script:ShizukuCommand }
+        if (-not $cmdAuto) {
+            $pkgAuto  = if ($isPorterAuto) { $st.PorterPackage } else { "moe.shizuku.privileged.api" }
+            $binsAuto = if ($isPorterAuto) { @("libporter.so", "libshizuku.so", "libstarter.so") } else { @("libshizuku.so", "libstarter.so") }
+            if ($pkgAuto) { $cmdAuto = Find-BridgeStartCommand $serial $pkgAuto $binsAuto }
+        }
+        if (-not $cmdAuto) { return }
+        $adbArgsAuto = Normalize-AdbCommandArgs $cmdAuto
+        try { Start-AdbChain "bridge" @("-s `"$serial`" $adbArgsAuto") @{ Kind = $kindToStart; Serial = $serial } | Out-Null } catch {}
+        return
+    }
 
     $restarted = @()
     if (($st.PorterPackage -or $script:PorterCommand) -and -not $st.PorterRunning -and -not $st.ShizukuRunning) {
@@ -2321,7 +2501,9 @@ function Show-FeatureCompatibilityDialog {
 # --- Multi-device selector menu updater ---
 function Update-DevicesMenu {
     if (-not $menuDevices) { return }
+    $oldItems = @($menuDevices.DropDownItems)
     $menuDevices.DropDownItems.Clear()
+    foreach ($oi in $oldItems) { try { $oi.Dispose() } catch {} }
 
     $autoItem = New-Object System.Windows.Forms.ToolStripMenuItem((T "MenuDevicesAuto"))
     $autoItem.Checked = ([string]::IsNullOrEmpty($script:PreferredSerial))
@@ -2813,27 +2995,19 @@ function Push-FilesToPhone {
     if ($files.Count -eq 0) { return }
     $serial = $script:ActiveSerial
 
-    Show-Balloon (T "PushTitle") (T "PushSending" @($files.Count)) ([System.Windows.Forms.ToolTipIcon]::Info)
-    [System.Windows.Forms.Application]::DoEvents()
-
-    $okCount = 0
-    $lastErr = ""
+    # Runs in the background (no fixed time limit, no tray freeze) - see Complete-AdbChain "push"
+    $argList = @()
+    $leafs = @()
     foreach ($f in $files) {
         $leaf = Split-Path $f -Leaf
-        $res = Invoke-Adb "-s `"$serial`" push `"$f`" `"/sdcard/Download/$leaf`"" 180000 $true
-        if ($res -match 'pushed' -or ($res -notmatch 'error:|failed|TIMEOUT|ERROR|No such file|Permission denied')) {
-            $okCount++
-            $uriLeaf = [System.Uri]::EscapeDataString($leaf).Replace("'", "%27")
-            Invoke-Adb "-s `"$serial`" shell `"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/$uriLeaf'`"" 3000 | Out-Null
-        } else {
-            $lastErr = $res
-        }
+        $leafs += $leaf
+        $argList += "-s `"$serial`" push `"$f`" `"/sdcard/Download/$leaf`""
     }
-
-    if ($okCount -gt 0) {
-        Show-Balloon (T "PushDoneTitle") (T "PushDoneBody" @($okCount, $files.Count)) ([System.Windows.Forms.ToolTipIcon]::Info)
-    } else {
-        Show-Balloon (T "PushErrTitle") (T "PushErrBody" @($lastErr)) ([System.Windows.Forms.ToolTipIcon]::Error)
+    try {
+        Start-AdbChain "push" $argList @{ Serial = $serial; Leafs = $leafs } | Out-Null
+        Show-Balloon (T "PushTitle") (T "PushSending" @($files.Count)) ([System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        Show-Balloon (T "PushErrTitle") (T "PushErrBody" @($_.Exception.Message)) ([System.Windows.Forms.ToolTipIcon]::Error)
     }
 }
 
@@ -2870,7 +3044,7 @@ function Toggle-ScreenRecord {
     }
 }
 
-function Stop-ScreenRecord([bool]$autoStopped = $false) {
+function Stop-ScreenRecord([bool]$autoStopped = $false, [bool]$synchronousPull = $false) {
     $p         = $script:ScreenRecProcess
     $remoteMp4 = $script:ScreenRecRemotePath
     $localMp4  = $script:ScreenRecLocalPath
@@ -2897,27 +3071,25 @@ function Stop-ScreenRecord([bool]$autoStopped = $false) {
             if (-not $p.HasExited) { $p.WaitForExit(3000) | Out-Null }
             if (-not $p.HasExited) { $p.Kill() }
         } catch {}
+        try { $p.Dispose() } catch {}
     }
 
+    if (-not ($serial -and $remoteMp4 -and $localMp4)) { return }
     Start-Sleep -Milliseconds 1200
 
+    $ctx = @{ Serial = $serial; Remote = $remoteMp4; Local = $localMp4 }
+    $pullArgs = "-s `"$serial`" pull `"$remoteMp4`" `"$localMp4`""
     try {
-        if ($serial -and $remoteMp4 -and $localMp4) {
-            Invoke-Adb "-s `"$serial`" pull `"$remoteMp4`" `"$localMp4`"" 60000 $true | Out-Null
-            Invoke-Adb "-s `"$serial`" shell rm -f `"$remoteMp4`"" 4000 | Out-Null
-
-            if ((Test-Path $localMp4) -and ((Get-Item $localMp4).Length -gt 1024)) {
-                $sizeStr  = Format-FileSize ((Get-Item $localMp4).Length)
-                $fileName = Split-Path $localMp4 -Leaf
-                Show-Balloon (T "RecSavedTitle") (T "RecSavedBody" @($fileName, $sizeStr)) ([System.Windows.Forms.ToolTipIcon]::Info)
-                Show-SavedLogInExplorer $localMp4
-            } else {
-                if (Test-Path $localMp4) { Remove-Item $localMp4 -Force -ErrorAction SilentlyContinue }
-                Show-Balloon (T "RecErrTitle") (T "RecErrPull") ([System.Windows.Forms.ToolTipIcon]::Warning)
-            }
+        if ($synchronousPull) {
+            # Used on exit / before self-update: generous limit; the phone copy is deleted ONLY after a verified pull
+            $txt = Invoke-Adb $pullArgs 600000 $true
+            $fake = @{ Kind = "recpull"; Ctx = $ctx; Results = @(@{ Args = $pullArgs; Text = $txt; ExitCode = $(if ($txt -eq "TIMEOUT" -or $txt -eq "ERROR") { 1 } else { 0 }) }) }
+            Complete-AdbChain $fake
+        } else {
+            Start-AdbChain "recpull" @($pullArgs) $ctx | Out-Null
         }
     } catch {
-        Show-Balloon (T "RecErrTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+        Show-Balloon (T "RecErrTitle") (T "RecPullKept" @($_.Exception.Message, $remoteMp4)) ([System.Windows.Forms.ToolTipIcon]::Error)
     }
 }
 
@@ -2928,13 +3100,14 @@ function Connect-AdbWifi {
         return
     }
     [System.Windows.Forms.Application]::DoEvents()
-    $route = Invoke-Adb "-s `"$($script:UsbSerial)`" shell ip route" 4000
+    # Prefer the Wi-Fi interface: with mobile data / VPN active, the first "src" in ip route is often rmnet/tun
     $ip = $null
-    if ($route -match 'src\s+(\d+\.\d+\.\d+\.\d+)') {
+    $addr = Invoke-Adb "-s `"$($script:UsbSerial)`" shell ip -f inet addr show wlan0" 4000
+    if ($addr -match 'inet\s+(\d+\.\d+\.\d+\.\d+)/') {
         $ip = $matches[1]
     } else {
-        $addr = Invoke-Adb "-s `"$($script:UsbSerial)`" shell ip -f inet addr show wlan0" 4000
-        if ($addr -match 'inet\s+(\d+\.\d+\.\d+\.\d+)/') { $ip = $matches[1] }
+        $route = Invoke-Adb "-s `"$($script:UsbSerial)`" shell ip route" 4000
+        if ($route -match '(?m)dev\s+(wlan|swlan|wifi)\S*.*?src\s+(\d+\.\d+\.\d+\.\d+)') { $ip = $matches[2] }
     }
 
     if (-not $ip) {
@@ -3079,16 +3252,21 @@ function Take-Screenshot {
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $p = [System.Diagnostics.Process]::Start($psi)
-        $fs = [System.IO.File]::Create($outFile)
+        $fs = $null
+        $copyOk = $false
         try {
-            $p.StandardOutput.BaseStream.CopyTo($fs)
-            $p.WaitForExit(6000) | Out-Null
+            $fs = [System.IO.File]::Create($outFile)
+            # Bounded copy: a phone that hangs during screencap must not freeze the tray forever
+            $copyTask = $p.StandardOutput.BaseStream.CopyToAsync($fs)
+            $copyOk = $copyTask.Wait(20000)
+            if (-not $copyOk) { try { $p.Kill() } catch {} }
+            $p.WaitForExit(3000) | Out-Null
         } finally {
-            $fs.Close()
+            if ($fs) { $fs.Close() }
             $p.Dispose()
         }
 
-        if ((Get-Item $outFile).Length -gt 100) {
+        if ($copyOk -and (Get-Item -LiteralPath $outFile).Length -gt 100) {
             $bytes = [System.IO.File]::ReadAllBytes($outFile)
             $ms = New-Object System.IO.MemoryStream(,$bytes)
             $img = [System.Drawing.Image]::FromStream($ms)
@@ -3096,7 +3274,7 @@ function Take-Screenshot {
             $img.Dispose(); $ms.Dispose()
             Show-Balloon (T "ShotDoneTitle") (T "ShotDoneBody" @($fileName)) ([System.Windows.Forms.ToolTipIcon]::Info)
         } else {
-            Remove-Item $outFile -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
             Show-Balloon (T "ShotErrTitle") (T "ShotErrEmpty") ([System.Windows.Forms.ToolTipIcon]::Error)
         }
     } catch {
@@ -3121,14 +3299,12 @@ function Install-Apk {
         $dlg.Dispose()
     }
     $name = Split-Path $apk -Leaf
-    Show-Balloon (T "ApkTitle") (T "ApkInstalling" @($name)) ([System.Windows.Forms.ToolTipIcon]::Info)
-    [System.Windows.Forms.Application]::DoEvents()
-
-    $res = Invoke-Adb "-s `"$($script:ActiveSerial)`" install -r `"$apk`"" 60000 $true
-    if ($res -match "Success") {
-        Show-Balloon (T "ApkDoneTitle") (T "ApkDoneBody" @($name)) ([System.Windows.Forms.ToolTipIcon]::Info)
-    } else {
-        Show-Balloon (T "ApkErrTitle") (T "ApkErrBody" @($name, $res)) ([System.Windows.Forms.ToolTipIcon]::Error)
+    try {
+        # Background install: large APKs over Wi-Fi are no longer killed after 60 s
+        Start-AdbChain "apk" @("-s `"$($script:ActiveSerial)`" install -r `"$apk`"") @{ Name = $name } | Out-Null
+        Show-Balloon (T "ApkTitle") (T "ApkInstalling" @($name)) ([System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        Show-Balloon (T "ApkErrTitle") (T "ApkErrBody" @($name, $_.Exception.Message)) ([System.Windows.Forms.ToolTipIcon]::Error)
     }
 }
 
@@ -3161,7 +3337,7 @@ function Start-ScrcpyProfile([string]$profile) {
         $psi.WorkingDirectory = Split-Path -Parent $script:ScrcpyPath
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
-        if ($script:AdbPath -and (Test-Path $script:AdbPath)) {
+        if ($script:AdbPath -and (Test-Path -LiteralPath $script:AdbPath)) {
             $psi.EnvironmentVariables["ADB"] = $script:AdbPath
         }
         $proc = [System.Diagnostics.Process]::Start($psi)
@@ -3262,21 +3438,24 @@ function Convert-VideoWithFfmpeg {
         "mp3"   { Join-Path $srcDir "${baseNam}.mp3" }
         default { Join-Path $srcDir "${baseNam}_compact.mp4" }
     }
-    # Prevent destroying source file in-place if input already has the target extension
-    if ([System.IO.Path]::GetFullPath($dstFile) -ieq [System.IO.Path]::GetFullPath($srcFile)) {
-        $ext = [System.IO.Path]::GetExtension($dstFile)
-        $dstFile = Join-Path $srcDir "${baseNam}_converted${ext}"
+    # Never overwrite the source (in-place) nor any other existing user file: pick a free name
+    $ext = [System.IO.Path]::GetExtension($dstFile)
+    $stem = [System.IO.Path]::GetFileNameWithoutExtension($dstFile)
+    $n = 1
+    while ((Test-Path -LiteralPath $dstFile) -or ([System.IO.Path]::GetFullPath($dstFile) -ieq [System.IO.Path]::GetFullPath($srcFile))) {
+        $dstFile = Join-Path $srcDir "${stem}_$n${ext}"
+        $n++
     }
 
     $ffArgs = switch ($mode) {
         "gif" {
-            "-y -i `"$srcFile`" -vf `"fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`" `"$dstFile`""
+            "-nostdin -y -i `"$srcFile`" -vf `"fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`" `"$dstFile`""
         }
         "mp3" {
-            "-y -i `"$srcFile`" -vn -c:a libmp3lame -b:a 192k `"$dstFile`""
+            "-nostdin -y -i `"$srcFile`" -vn -c:a libmp3lame -b:a 192k `"$dstFile`""
         }
         default {
-            "-y -i `"$srcFile`" -vf `"scale='trunc(min(720,iw)/2)*2':-2`" -pix_fmt yuv420p -c:v libx264 -crf 26 -preset fast -c:a aac -b:a 128k -movflags +faststart `"$dstFile`""
+            "-nostdin -y -i `"$srcFile`" -vf `"scale='if(gte(iw,ih),-2,trunc(min(720,iw)/2)*2)':'if(gte(iw,ih),trunc(min(720,ih)/2)*2,-2)'`" -pix_fmt yuv420p -c:v libx264 -crf 26 -preset fast -c:a aac -b:a 128k -movflags +faststart `"$dstFile`""
         }
     }
 
@@ -3306,7 +3485,7 @@ function Convert-VideoWithFfmpeg {
 function Open-ToolsFolder {
     try {
         $dir = Join-Path $PSScriptRoot "tools"
-        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
         Start-Process "explorer.exe" -ArgumentList "`"$dir`""
     } catch {
         Show-Balloon (T "ToolsDirErrTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
@@ -3328,11 +3507,11 @@ function Show-DeviceInfoDialog {
     $raw  = if ($res.Output) { $res.Output } else { "" }
 
     $ipVal = "-"
-    if ($raw -match '(?s)===IP===\r?\n(.*?)===WLAN===') {
-        if ($matches[1] -match 'src\s+(\d+\.\d+\.\d+\.\d+)') { $ipVal = $matches[1] }
-    }
-    if ($ipVal -eq "-" -and $raw -match '(?s)===WLAN===\r?\n(.*?)===SIZE===') {
+    if ($raw -match '(?s)===WLAN===\r?\n(.*?)===SIZE===') {
         if ($matches[1] -match 'inet\s+(\d+\.\d+\.\d+\.\d+)/') { $ipVal = $matches[1] }
+    }
+    if ($ipVal -eq "-" -and $raw -match '(?s)===IP===\r?\n(.*?)===WLAN===') {
+        if ($matches[1] -match '(?m)dev\s+(wlan|swlan|wifi)\S*.*?src\s+(\d+\.\d+\.\d+\.\d+)') { $ipVal = $matches[2] }
     }
 
     $sizeVal = "-"
@@ -3427,9 +3606,6 @@ function Show-DeviceInfoDialog {
 
 function Export-PackageApk([string]$serial, [string]$pkg) {
     if (-not $serial -or -not $pkg) { return $false }
-    Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPulling" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Info)
-    [System.Windows.Forms.Application]::DoEvents()
-
     $pathsOut = Invoke-Adb "-s `"$serial`" shell pm path $pkg" 6000
     $apkPaths = @()
     foreach ($ln in ($pathsOut -split "`r?`n")) {
@@ -3443,40 +3619,32 @@ function Export-PackageApk([string]$serial, [string]$pkg) {
 
     $desktop = [Environment]::GetFolderPath("Desktop")
     $apkDir  = Join-Path $desktop (T "ApkFolderName")
-    if (-not (Test-Path $apkDir)) { New-Item -ItemType Directory -Path $apkDir -Force | Out-Null }
+    if (-not (Test-Path -LiteralPath $apkDir)) { New-Item -ItemType Directory -Path $apkDir -Force | Out-Null }
 
     $safePkg = Get-SafeFileName $pkg
     $stamp   = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
-
+    $targets = @()
+    $subDir  = $null
     if ($apkPaths.Count -eq 1) {
-        $target = Join-Path $apkDir "${safePkg}_${stamp}.apk"
-        Invoke-Adb "-s `"$serial`" pull `"$($apkPaths[0])`" `"$target`"" 60000 $true | Out-Null
-        if ((Test-Path $target) -and ((Get-Item $target).Length -gt 1024)) {
-            $leaf = Split-Path $target -Leaf
-            Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPullDone" @($leaf, (T "ApkFolderDisp"))) ([System.Windows.Forms.ToolTipIcon]::Info)
-            Show-SavedLogInExplorer $target
-            return $true
-        }
+        $targets += (Join-Path $apkDir "${safePkg}_${stamp}.apk")
     } else {
         # Split APKs -> save all APKs into dedicated subfolder
         $subDir = Join-Path $apkDir "${safePkg}_${stamp}"
         New-Item -ItemType Directory -Path $subDir -Force | Out-Null
-        $pulled = 0
-        foreach ($rp in $apkPaths) {
-            $leaf = $rp.Substring($rp.LastIndexOf('/') + 1)
-            $dst  = Join-Path $subDir $leaf
-            Invoke-Adb "-s `"$serial`" pull `"$rp`" `"$dst`"" 60000 $true | Out-Null
-            if (Test-Path $dst) { $pulled++ }
-        }
-        if ($pulled -gt 0) {
-            Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPullDone" @("${safePkg} ($pulled APK)", (T "ApkFolderDisp"))) ([System.Windows.Forms.ToolTipIcon]::Info)
-            Start-Process "explorer.exe" -ArgumentList "`"$subDir`""
-            return $true
-        }
+        foreach ($rp in $apkPaths) { $targets += (Join-Path $subDir ($rp.Substring($rp.LastIndexOf('/') + 1))) }
     }
-
-    Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPullFail" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Error)
-    return $false
+    $argList = @()
+    for ($i = 0; $i -lt $apkPaths.Count; $i++) {
+        $argList += "-s `"$serial`" pull `"$($apkPaths[$i])`" `"$($targets[$i])`""
+    }
+    try {
+        Start-AdbChain "apkpull" $argList @{ Pkg = $pkg; SafePkg = $safePkg; Targets = $targets; SubDir = $subDir } | Out-Null
+        Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPulling" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Info)
+        return $true
+    } catch {
+        Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPullFail" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Error)
+        return $false
+    }
 }
 
 function Show-AppManagerDialog([int]$initialCategory = 0) {
@@ -3586,7 +3754,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
         $listBox.BeginUpdate()
         $listBox.Items.Clear()
         $filtered = if ($q) {
-            $script:AppMgrAllPkgs | Where-Object { $_ -like "*$q*" }
+            $script:AppMgrAllPkgs | Where-Object { $_.IndexOf($q, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }
         } else {
             $script:AppMgrAllPkgs
         }
@@ -3683,7 +3851,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
         $ans = [System.Windows.Forms.MessageBox]::Show((T "AppMgrConfirmDisable" @($pkg)), (T "AppMgrTitle"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $r = Invoke-Adb "-s `"$serial`" shell pm disable-user --user 0 $pkg" 8000 $true
-        if ($r -match 'disabled') {
+        if ($r -match 'new state:\s*disabled') {
             Show-Balloon (T "AppMgrTitle") (T "AppMgrActionOk" @("disable", $pkg)) ([System.Windows.Forms.ToolTipIcon]::Info)
             & $loadPackages
         } else {
@@ -3791,24 +3959,36 @@ function Edit-GitHubRepo {
 }
 
 function Close-AppCleanly {
+    $script:ExitRequested = $true
     if ($timer) { try { $timer.Stop() } catch {} }
+    if ($script:BgTimer) { try { $script:BgTimer.Stop() } catch {} }
+    # Never leave a phone with charging disabled in sysfs after the app is gone
+    if ($script:ChargeCutoffActive -and $script:ChargeCutoffSerial) {
+        try { Set-PhoneChargingState $script:ChargeCutoffSerial $true | Out-Null } catch {}
+        $script:ChargeCutoffActive = $false
+        $script:ChargeCutoffSerial = $null
+    }
     if ($script:LogcatProcess) { Stop-LiveLogcat $true }
-    if ($script:ScreenRecProcess) { Stop-ScreenRecord $true }
+    if ($script:ScreenRecProcess) { Stop-ScreenRecord $true $true }
+    Stop-AllBackgroundAdbTasks
     if ($script:BugreportProcess) {
         try { if (-not $script:BugreportProcess.HasExited) { $script:BugreportProcess.Kill() } } catch {}
-        if ($script:BugreportOutFile -and (Test-Path $script:BugreportOutFile)) { Remove-Item $script:BugreportOutFile -Force -ErrorAction SilentlyContinue }
-        if ($script:BugreportErrFile -and (Test-Path $script:BugreportErrFile)) { Remove-Item $script:BugreportErrFile -Force -ErrorAction SilentlyContinue }
+        try { $script:BugreportProcess.Dispose() } catch {}
+        $script:BugreportProcess = $null
+        if ($script:BugreportOutFile -and (Test-Path -LiteralPath $script:BugreportOutFile)) { Remove-Item -LiteralPath $script:BugreportOutFile -Force -ErrorAction SilentlyContinue }
+        if ($script:BugreportErrFile -and (Test-Path -LiteralPath $script:BugreportErrFile)) { Remove-Item -LiteralPath $script:BugreportErrFile -Force -ErrorAction SilentlyContinue }
     }
     if ($script:FfmpegProcess) {
         try { if (-not $script:FfmpegProcess.HasExited) { $script:FfmpegProcess.Kill() } } catch {}
         try { $script:FfmpegProcess.Dispose() } catch {}
         $script:FfmpegProcess = $null
-        if ($script:FfmpegOutFile -and (Test-Path $script:FfmpegOutFile)) { Remove-Item $script:FfmpegOutFile -Force -ErrorAction SilentlyContinue }
-        if ($script:FfmpegErrFile -and (Test-Path $script:FfmpegErrFile)) { Remove-Item $script:FfmpegErrFile -Force -ErrorAction SilentlyContinue }
+        if ($script:FfmpegOutFile -and (Test-Path -LiteralPath $script:FfmpegOutFile)) { Remove-Item -LiteralPath $script:FfmpegOutFile -Force -ErrorAction SilentlyContinue }
+        if ($script:FfmpegErrFile -and (Test-Path -LiteralPath $script:FfmpegErrFile)) { Remove-Item -LiteralPath $script:FfmpegErrFile -Force -ErrorAction SilentlyContinue }
     }
     if ($notify) {
         try { $notify.Visible = $false; $notify.Dispose() } catch {}
     }
+    if ($menu) { try { $menu.Dispose() } catch {} }
     foreach ($ic in @($iconConnected, $iconDisconnected, $iconUsbNoAdb, $iconWarning)) {
         if ($ic) { try { $ic.Dispose() } catch {} }
     }
@@ -3816,12 +3996,18 @@ function Close-AppCleanly {
 }
 
 function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$newVersion, [string]$fallbackHtmlUrl) {
+    if ($script:SelfUpdateRunning) { return }
+    if ($script:BgTasks.Count -gt 0) {
+        Show-Balloon (T "UpdTitle") (T "BgBusyUpdate") ([System.Windows.Forms.ToolTipIcon]::Warning)
+        return
+    }
     $wasRunning = ($null -ne $timer -and $timer.Enabled)
     if ($wasRunning) { $timer.Stop() }
 
     $updRoot = Join-Path $env:TEMP "ADBMonitor_Update"
+    $script:SelfUpdateRunning = $true
     try {
-        if (Test-Path $updRoot) { Remove-Item $updRoot -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $updRoot) { Remove-Item -LiteralPath $updRoot -Recurse -Force -ErrorAction SilentlyContinue }
         New-Item -ItemType Directory -Path $updRoot -Force | Out-Null
 
         Show-Balloon (T "UpdTitle") (T "UpdDownloading" @($newVersion, $assetName)) ([System.Windows.Forms.ToolTipIcon]::Info)
@@ -3832,12 +4018,22 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
         $wc = New-Object System.Net.WebClient
         $wc.Headers.Add("User-Agent", "ADB-Monitor/$($script:AppVersion)")
         try {
-            $wc.DownloadFile($downloadUrl, $dlPath)
+            # Asynchronous download + message pump: the tray stays responsive, hard limit 10 min
+            $dlTask = $wc.DownloadFileTaskAsync($downloadUrl, $dlPath)
+            $dlStart = Get-Date
+            while (-not $dlTask.IsCompleted) {
+                if ($script:ExitRequested) { $wc.CancelAsync(); return }
+                [System.Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 100
+                if (((Get-Date) - $dlStart).TotalSeconds -gt 600) { $wc.CancelAsync(); throw (T "UpdInvalidFile") }
+            }
+            if ($dlTask.IsFaulted) { throw $dlTask.Exception.GetBaseException() }
+            if ($dlTask.IsCanceled) { throw (T "UpdInvalidFile") }
         } finally {
             $wc.Dispose()
         }
 
-        if (-not (Test-Path $dlPath) -or ((Get-Item $dlPath).Length -lt 4096)) {
+        if (-not (Test-Path -LiteralPath $dlPath) -or ((Get-Item -LiteralPath $dlPath).Length -lt 4096)) {
             throw (T "UpdInvalidFile")
         }
 
@@ -3850,49 +4046,50 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
             [System.Windows.Forms.Application]::DoEvents()
 
             $extractDir = Join-Path $updRoot "extracted"
-            Expand-Archive -Path $dlPath -DestinationPath $extractDir -Force
+            Expand-Archive -LiteralPath $dlPath -DestinationPath $extractDir -Force
 
-            $psFiles = @(Get-ChildItem -Path $extractDir -Recurse -File -Filter "adb_monitor*.ps1" -ErrorAction SilentlyContinue)
+            $psFiles = @(Get-ChildItem -LiteralPath $extractDir -Recurse -File -Filter "adb_monitor*.ps1" -ErrorAction SilentlyContinue)
             $mainPs = $psFiles | Where-Object { $_.Name -ieq "adb_monitor.ps1" } | Select-Object -First 1
             if (-not $mainPs) { $mainPs = $psFiles | Sort-Object Length -Descending | Select-Object -First 1 }
             if (-not $mainPs) { throw (T "UpdNoScriptInZip") }
 
             $srcBase = $mainPs.DirectoryName
-            Copy-Item -Path $mainPs.FullName -Destination (Join-Path $stageDir "adb_monitor.ps1") -Force
+            Copy-Item -LiteralPath $mainPs.FullName -Destination (Join-Path $stageDir "adb_monitor.ps1") -Force
             $stagedScript = Join-Path $stageDir "adb_monitor.ps1"
 
             $srcIcons = Join-Path $srcBase "icons"
-            if (Test-Path $srcIcons) {
-                Copy-Item -Path $srcIcons -Destination (Join-Path $stageDir "icons") -Recurse -Force
+            if (Test-Path -LiteralPath $srcIcons) {
+                Copy-Item -LiteralPath $srcIcons -Destination (Join-Path $stageDir "icons") -Recurse -Force
             }
             foreach ($extraFile in @("INSTRUKCJA.txt", "README_EN.txt", "Uninstall_ADB_Monitor.bat")) {
                 $ef = Join-Path $srcBase $extraFile
-                if (Test-Path $ef) { Copy-Item -Path $ef -Destination (Join-Path $stageDir $extraFile) -Force }
+                if (Test-Path -LiteralPath $ef) { Copy-Item -LiteralPath $ef -Destination (Join-Path $stageDir $extraFile) -Force }
             }
             $srcToolsReadme = Join-Path $srcBase "tools\README_TOOLS.txt"
-            if (Test-Path $srcToolsReadme) {
+            if (Test-Path -LiteralPath $srcToolsReadme) {
                 $stTools = Join-Path $stageDir "tools"
-                if (-not (Test-Path $stTools)) { New-Item -ItemType Directory -Path $stTools -Force | Out-Null }
-                Copy-Item -Path $srcToolsReadme -Destination (Join-Path $stTools "README_TOOLS.txt") -Force
+                if (-not (Test-Path -LiteralPath $stTools)) { New-Item -ItemType Directory -Path $stTools -Force | Out-Null }
+                Copy-Item -LiteralPath $srcToolsReadme -Destination (Join-Path $stTools "README_TOOLS.txt") -Force
             }
         } elseif ($assetName -match '(?i)\.ps1$') {
-            $rawCheck = Get-Content -Path $dlPath -TotalCount 5 -Encoding UTF8 -ErrorAction SilentlyContinue
+            $rawCheck = Get-Content -LiteralPath $dlPath -TotalCount 5 -Encoding UTF8 -ErrorAction SilentlyContinue
             if (($rawCheck -join "`n") -notmatch 'ADB Monitor') { throw (T "UpdInvalidFile") }
-            Copy-Item -Path $dlPath -Destination (Join-Path $stageDir "adb_monitor.ps1") -Force
+            Copy-Item -LiteralPath $dlPath -Destination (Join-Path $stageDir "adb_monitor.ps1") -Force
             $stagedScript = Join-Path $stageDir "adb_monitor.ps1"
         } else {
             throw (T "UpdInvalidFile")
         }
 
-        if (-not $stagedScript -or -not (Test-Path $stagedScript)) {
+        if (-not $stagedScript -or -not (Test-Path -LiteralPath $stagedScript)) {
             throw (T "UpdNoScriptInZip")
         }
 
         # Stop active recordings/logcat BEFORE launching updater so Close-AppCleanly releases the Mutex immediately
         if ($script:LogcatProcess) { Stop-LiveLogcat $true }
-        if ($script:ScreenRecProcess) { Stop-ScreenRecord $true }
+        if ($script:ScreenRecProcess) { Stop-ScreenRecord $true $true }
         if ($script:BugreportProcess) {
             try { if (-not $script:BugreportProcess.HasExited) { $script:BugreportProcess.Kill() } } catch {}
+            try { $script:BugreportProcess.Dispose() } catch {}
             $script:BugreportProcess = $null
         }
         if ($script:FfmpegProcess) {
@@ -3911,22 +4108,26 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
             NewVer       = $newVersion
             CleanupDir   = $updRoot
             FailTitle    = (T "UpdTitle")
+            FailBody     = (T "UpdCopyFailed")
         }
-        $planObj | ConvertTo-Json -Depth 2 | Set-Content -Path $planPath -Force -Encoding UTF8
+        $planObj | ConvertTo-Json -Depth 2 | Set-Content -LiteralPath $planPath -Force -Encoding UTF8
 
         # Detached helper: waits up to 30s for parent exit, retries file copy on AV lock, reports error if failed, then relaunches
         $helperPath = Join-Path $updRoot "apply_update.ps1"
         $helperLines = @(
             'param([string]$PlanFile)',
             'Add-Type -AssemblyName System.Windows.Forms',
-            '$plan = Get-Content -Path $PlanFile -Raw -Encoding UTF8 | ConvertFrom-Json',
+            '$plan = Get-Content -LiteralPath $PlanFile -Raw -Encoding UTF8 | ConvertFrom-Json',
             'try { Wait-Process -Id ([int]$plan.ParentPid) -Timeout 30 -ErrorAction SilentlyContinue } catch {}',
+            '# Parent still alive after 30 s (hung COM / adb): stop it, otherwise the relaunched copy would find the mutex taken',
+            '$old = Get-Process -Id ([int]$plan.ParentPid) -ErrorAction SilentlyContinue',
+            'if ($old) { try { Stop-Process -Id $old.Id -Force -ErrorAction SilentlyContinue } catch {}; Start-Sleep -Milliseconds 700 }',
             'Start-Sleep -Milliseconds 800',
             '$copied = $false',
             '$lastErr = ""',
             'for ($try = 1; $try -le 6; $try++) {',
             '    try {',
-            '        Copy-Item -Path (Join-Path $plan.StageDir "adb_monitor.ps1") -Destination $plan.TargetScript -Force -ErrorAction Stop',
+            '        Copy-Item -LiteralPath (Join-Path $plan.StageDir "adb_monitor.ps1") -Destination $plan.TargetScript -Force -ErrorAction Stop',
             '        $copied = $true',
             '        break',
             '    } catch {',
@@ -3937,24 +4138,24 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
             'if ($copied) {',
             '    try {',
             '        $stIcons = Join-Path $plan.StageDir "icons"',
-            '        if (Test-Path $stIcons) {',
+            '        if (Test-Path -LiteralPath $stIcons) {',
             '            $dstIcons = Join-Path $plan.TargetDir "icons"',
-            '            if (-not (Test-Path $dstIcons)) { New-Item -ItemType Directory -Path $dstIcons -Force | Out-Null }',
-            '            Copy-Item -Path (Join-Path $stIcons "*.ico") -Destination $dstIcons -Force -ErrorAction SilentlyContinue',
+            '            if (-not (Test-Path -LiteralPath $dstIcons)) { New-Item -ItemType Directory -Path $dstIcons -Force | Out-Null }',
+            '            foreach ($ico in @(Get-ChildItem -LiteralPath $stIcons -Filter "*.ico" -File -ErrorAction SilentlyContinue)) { Copy-Item -LiteralPath $ico.FullName -Destination (Join-Path $dstIcons $ico.Name) -Force -ErrorAction SilentlyContinue }',
             '        }',
             '        foreach ($doc in @("INSTRUKCJA.txt", "README_EN.txt")) {',
             '            $sd = Join-Path $plan.StageDir $doc',
-            '            if (Test-Path $sd) { Copy-Item -Path $sd -Destination (Join-Path $plan.TargetDir $doc) -Force -ErrorAction SilentlyContinue }',
+            '            if (Test-Path -LiteralPath $sd) { Copy-Item -LiteralPath $sd -Destination (Join-Path $plan.TargetDir $doc) -Force -ErrorAction SilentlyContinue }',
             '        }',
             '        $stToolsDoc = Join-Path $plan.StageDir "tools\README_TOOLS.txt"',
             '        $dstToolsDir = Join-Path $plan.TargetDir "tools"',
-            '        if ((Test-Path $stToolsDoc) -and (Test-Path $dstToolsDir)) {',
-            '            Copy-Item -Path $stToolsDoc -Destination (Join-Path $dstToolsDir "README_TOOLS.txt") -Force -ErrorAction SilentlyContinue',
+            '        if ((Test-Path -LiteralPath $stToolsDoc) -and (Test-Path -LiteralPath $dstToolsDir)) {',
+            '            Copy-Item -LiteralPath $stToolsDoc -Destination (Join-Path $dstToolsDir "README_TOOLS.txt") -Force -ErrorAction SilentlyContinue',
             '        }',
             '        $stUninst = Join-Path $plan.StageDir "Uninstall_ADB_Monitor.bat"',
             '        $dstUninst = Join-Path $plan.TargetDir "Uninstall_ADB_Monitor.bat"',
-            '        if ((Test-Path $stUninst) -and (Test-Path $dstUninst)) {',
-            '            Copy-Item -Path $stUninst -Destination $dstUninst -Force -ErrorAction SilentlyContinue',
+            '        if ((Test-Path -LiteralPath $stUninst) -and (Test-Path -LiteralPath $dstUninst)) {',
+            '            Copy-Item -LiteralPath $stUninst -Destination $dstUninst -Force -ErrorAction SilentlyContinue',
             '        }',
             '        $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ADBMonitor"',
             '        if (Test-Path $regPath) {',
@@ -3967,15 +4168,15 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
             '} else {',
             '    try {',
             '        Set-Content -Path (Join-Path $env:TEMP "ADBMonitor_Update_Error.log") -Value $lastErr -Force -Encoding UTF8',
-            '        [System.Windows.Forms.MessageBox]::Show("Update copy failed: $lastErr", $plan.FailTitle, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null',
+            '        [System.Windows.Forms.MessageBox]::Show(([string]$plan.FailBody -f $lastErr), $plan.FailTitle, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null',
             '    } catch {}',
             '}',
             '$psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"',
             'Start-Process -FilePath $psExe -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($plan.TargetScript)`"" -WorkingDirectory $plan.TargetDir -WindowStyle Hidden',
             'Start-Sleep -Milliseconds 1500',
-            'try { Remove-Item -Path $plan.CleanupDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}'
+            'try { Remove-Item -LiteralPath $plan.CleanupDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}'
         )
-        Set-Content -Path $helperPath -Value $helperLines -Force -Encoding UTF8
+        Set-Content -LiteralPath $helperPath -Value $helperLines -Force -Encoding UTF8
 
         Show-Balloon (T "UpdApplyingTitle" @($newVersion)) (T "UpdApplyingBody" @($newVersion)) ([System.Windows.Forms.ToolTipIcon]::Info)
         [System.Windows.Forms.Application]::DoEvents()
@@ -3987,7 +4188,7 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
 
         Close-AppCleanly
     } catch {
-        if (Test-Path $updRoot) { Remove-Item $updRoot -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $updRoot) { Remove-Item -LiteralPath $updRoot -Recurse -Force -ErrorAction SilentlyContinue }
         if ($wasRunning) { $timer.Start() }
         $ans = Invoke-WithPausedTimer {
             [System.Windows.Forms.MessageBox]::Show(
@@ -4000,7 +4201,16 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
         if ($ans -eq [System.Windows.Forms.DialogResult]::Yes -and $fallbackHtmlUrl) {
             Start-Process $fallbackHtmlUrl
         }
+    } finally {
+        $script:SelfUpdateRunning = $false
     }
+}
+
+function ConvertTo-Version4([string]$text) {
+    $parts = @(([string]$text).Split('.') | Where-Object { $_ -ne "" })
+    if ($parts.Count -eq 0) { throw "empty version" }
+    while ($parts.Count -lt 4) { $parts += "0" }
+    return [version](($parts[0..3]) -join '.')
 }
 
 function Check-GitHubUpdates {
@@ -4025,8 +4235,9 @@ function Check-GitHubUpdates {
 
         $isNewer = $false
         try {
-            $vCur = [version]($script:AppVersion)
-            $vNew = [version]($cleanLatest)
+            # Normalize to 4 parts: [version]"2.6.0" must equal [version]"2.6" (Build -1 vs 0)
+            $vCur = ConvertTo-Version4 $script:AppVersion
+            $vNew = ConvertTo-Version4 $cleanLatest
             $isNewer = ($vNew -gt $vCur)
         } catch {
             $isNewer = ($cleanLatest -and $cleanLatest -ne $script:AppVersion)
@@ -4130,9 +4341,16 @@ function Invoke-PhoneReboot([string]$mode, [string]$label) {
 
 # --- Event logs & bug reports (logcat / dmesg / bugreport) ---
 function Get-LogDirectory {
+    # Keep using a log folder that already exists (ADB_Logi / ADB_Logs) so switching language does not split logs
     $desktop = [Environment]::GetFolderPath("Desktop")
     $dir = Join-Path $desktop (T "LogFolderName")
-    if (-not (Test-Path $dir)) {
+    if (-not (Test-Path -LiteralPath $dir)) {
+        foreach ($alt in @($script:Strings["PL"]["LogFolderName"], $script:Strings["EN"]["LogFolderName"])) {
+            $altDir = Join-Path $desktop $alt
+            if (Test-Path -LiteralPath $altDir) { return $altDir }
+        }
+    }
+    if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     return $dir
@@ -4169,8 +4387,8 @@ function Invoke-AdbUtf8([string]$arguments, [int]$timeoutMs = 15000) {
         if ($p.WaitForExit($timeoutMs)) {
             return @{
                 Success  = ($p.ExitCode -eq 0)
-                Output   = $outTask.Result
-                Error    = $errTask.Result
+                Output   = (Get-TaskText $outTask)
+                Error    = (Get-TaskText $errTask)
                 TimedOut = $false
             }
         } else {
@@ -4267,7 +4485,7 @@ function Save-LogcatSnapshot([bool]$errorsOnly = $false) {
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($outFile, ($header + $body), $utf8NoBom)
 
-        $sizeStr = Format-FileSize ((Get-Item $outFile).Length)
+        $sizeStr = Format-FileSize ((Get-Item -LiteralPath $outFile).Length)
         $fileName = Split-Path $outFile -Leaf
         Show-Balloon (T "LogcatSavedTitle") (T "LogcatSavedBody" @($fileName, $sizeStr, (T "LogFolderDisp"))) ([System.Windows.Forms.ToolTipIcon]::Info)
         Show-SavedLogInExplorer $outFile
@@ -4338,6 +4556,7 @@ function Stop-LiveLogcat([bool]$autoStopped = $false) {
                 $p.WaitForExit(3000) | Out-Null
             }
         } catch {}
+        try { $p.Dispose() } catch {}
     }
 
     try {
@@ -4349,7 +4568,7 @@ function Stop-LiveLogcat([bool]$autoStopped = $false) {
                     $hdrBytes = $utf8NoBom.GetBytes($headerText)
                     $fsOut.Write($hdrBytes, 0, $hdrBytes.Length)
                 }
-                if ($rawFile -and (Test-Path $rawFile)) {
+                if ($rawFile -and (Test-Path -LiteralPath $rawFile)) {
                     $fsIn = [System.IO.File]::OpenRead($rawFile)
                     try { $fsIn.CopyTo($fsOut) } finally { $fsIn.Close() }
                 }
@@ -4357,7 +4576,7 @@ function Stop-LiveLogcat([bool]$autoStopped = $false) {
                 $fsOut.Close()
             }
 
-            $sizeStr = Format-FileSize ((Get-Item $finalFile).Length)
+            $sizeStr = Format-FileSize ((Get-Item -LiteralPath $finalFile).Length)
             $fileName = Split-Path $finalFile -Leaf
             if ($autoStopped) {
                 Show-Balloon (T "LiveLogStoppedTitle") (T "LiveLogStoppedBody" @($fileName, $sizeStr, (T "LogFolderDisp"))) ([System.Windows.Forms.ToolTipIcon]::Info)
@@ -4369,8 +4588,8 @@ function Stop-LiveLogcat([bool]$autoStopped = $false) {
     } catch {
         Show-Balloon (T "LiveLogSaveErrTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
     } finally {
-        if ($rawFile -and (Test-Path $rawFile)) { Remove-Item $rawFile -Force -ErrorAction SilentlyContinue }
-        if ($errFile -and (Test-Path $errFile)) { Remove-Item $errFile -Force -ErrorAction SilentlyContinue }
+        if ($rawFile -and (Test-Path -LiteralPath $rawFile)) { Remove-Item -LiteralPath $rawFile -Force -ErrorAction SilentlyContinue }
+        if ($errFile -and (Test-Path -LiteralPath $errFile)) { Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -4411,7 +4630,7 @@ function Save-DmesgLog {
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($outFile, ($header + $text), $utf8NoBom)
 
-        $sizeStr = Format-FileSize ((Get-Item $outFile).Length)
+        $sizeStr = Format-FileSize ((Get-Item -LiteralPath $outFile).Length)
         $fileName = Split-Path $outFile -Leaf
         Show-Balloon (T "DmesgSavedTitle") (T "LogcatSavedBody" @($fileName, $sizeStr, (T "LogFolderDisp"))) ([System.Windows.Forms.ToolTipIcon]::Info)
         Show-SavedLogInExplorer $outFile
@@ -4469,6 +4688,7 @@ function Check-BackgroundLogs {
         $brOut   = $script:BugreportOutFile
         $brErr   = $script:BugreportErrFile
 
+        try { $script:BugreportProcess.Dispose() } catch {}
         $script:BugreportProcess   = $null
         $script:BugreportTargetZip = $null
         $script:BugreportOutFile   = $null
@@ -4477,15 +4697,15 @@ function Check-BackgroundLogs {
         $itemBugreport.Enabled     = $true
 
         $errMsg = ""
-        if ($brErr -and (Test-Path $brErr)) {
-            $errMsg = (Get-Content $brErr -Raw -ErrorAction SilentlyContinue)
+        if ($brErr -and (Test-Path -LiteralPath $brErr)) {
+            $errMsg = (Get-Content -LiteralPath $brErr -Raw -ErrorAction SilentlyContinue)
             if ($errMsg) { $errMsg = $errMsg.Trim() }
         }
-        if ($brOut -and (Test-Path $brOut)) { Remove-Item $brOut -Force -ErrorAction SilentlyContinue }
-        if ($brErr -and (Test-Path $brErr)) { Remove-Item $brErr -Force -ErrorAction SilentlyContinue }
+        if ($brOut -and (Test-Path -LiteralPath $brOut)) { Remove-Item -LiteralPath $brOut -Force -ErrorAction SilentlyContinue }
+        if ($brErr -and (Test-Path -LiteralPath $brErr)) { Remove-Item -LiteralPath $brErr -Force -ErrorAction SilentlyContinue }
 
-        if ($zipPath -and (Test-Path $zipPath) -and ((Get-Item $zipPath).Length -gt 1024)) {
-            $sizeStr = Format-FileSize ((Get-Item $zipPath).Length)
+        if ($zipPath -and (Test-Path -LiteralPath $zipPath) -and ((Get-Item -LiteralPath $zipPath).Length -gt 1024)) {
+            $sizeStr = Format-FileSize ((Get-Item -LiteralPath $zipPath).Length)
             $fileName = Split-Path $zipPath -Leaf
             Show-Balloon (T "BugReadyTitle") (T "BugReadyBody" @($fileName, $sizeStr, (T "LogFolderDisp"))) ([System.Windows.Forms.ToolTipIcon]::Info)
             Show-SavedLogInExplorer $zipPath
@@ -4555,6 +4775,110 @@ function Restart-AdbServer([bool]$showInfo = $true) {
     }
 }
 
+# --- Completion of background adb jobs (push / install / pulls / bridge start) ---
+function Complete-AdbChain($task) {
+    $ctx = $task.Ctx
+    $results = @($task.Results)
+    switch ($task.Kind) {
+        "push" {
+            $okCount = 0
+            $lastErr = ""
+            for ($i = 0; $i -lt $results.Count; $i++) {
+                if (Test-AdbTransferOk $results[$i]) {
+                    $okCount++
+                    $leaf = [string]$ctx.Leafs[$i]
+                    $uriLeaf = [System.Uri]::EscapeDataString($leaf).Replace("'", "%27")
+                    Invoke-Adb "-s `"$($ctx.Serial)`" shell `"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/$uriLeaf'`"" 3000 | Out-Null
+                } else {
+                    $lastErr = ([string]$results[$i].Text -replace '\s+', ' ').Trim()
+                }
+            }
+            if ($lastErr.Length -gt 160) { $lastErr = $lastErr.Substring(0, 160) + "..." }
+            if ($okCount -gt 0 -and $okCount -eq $results.Count) {
+                Show-Balloon (T "PushDoneTitle") (T "PushDoneBody" @($okCount, $results.Count)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            } elseif ($okCount -gt 0) {
+                Show-Balloon (T "PushDoneTitle") ((T "PushDoneBody" @($okCount, $results.Count)) + " | " + $lastErr) ([System.Windows.Forms.ToolTipIcon]::Warning)
+            } else {
+                Show-Balloon (T "PushErrTitle") (T "PushErrBody" @($lastErr)) ([System.Windows.Forms.ToolTipIcon]::Error)
+            }
+        }
+        "apk" {
+            $txt = if ($results.Count -gt 0) { [string]$results[0].Text } else { "" }
+            if ($txt -cmatch '(?m)^Success\s*$') {
+                Show-Balloon (T "ApkDoneTitle") (T "ApkDoneBody" @($ctx.Name)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            } else {
+                $why = ($txt -replace '\s+', ' ').Trim()
+                if ($why.Length -gt 160) { $why = $why.Substring(0, 160) + "..." }
+                Show-Balloon (T "ApkErrTitle") (T "ApkErrBody" @($ctx.Name, $why)) ([System.Windows.Forms.ToolTipIcon]::Error)
+            }
+        }
+        "recpull" {
+            $r = if ($results.Count -gt 0) { $results[0] } else { $null }
+            $local = [string]$ctx.Local
+            $ok = $false
+            if ($r -and (Test-AdbTransferOk $r) -and $local -and (Test-Path -LiteralPath $local)) {
+                $ok = ((Get-Item -LiteralPath $local).Length -gt 1024)
+            }
+            if ($ok) {
+                # The phone copy is removed ONLY after a verified, complete pull
+                Invoke-Adb "-s `"$($ctx.Serial)`" shell rm -f `"$($ctx.Remote)`"" 4000 | Out-Null
+                $sizeStr  = Format-FileSize ((Get-Item -LiteralPath $local).Length)
+                $fileName = Split-Path $local -Leaf
+                Show-Balloon (T "RecSavedTitle") (T "RecSavedBody" @($fileName, $sizeStr)) ([System.Windows.Forms.ToolTipIcon]::Info)
+                Show-SavedLogInExplorer $local
+            } else {
+                if ($local -and (Test-Path -LiteralPath $local)) { Remove-Item -LiteralPath $local -Force -ErrorAction SilentlyContinue }
+                $why = if ($r) { ([string]$r.Text -replace '\s+', ' ').Trim() } else { "" }
+                if ($why.Length -gt 120) { $why = $why.Substring(0, 120) + "..." }
+                Show-Balloon (T "RecErrTitle") (T "RecPullKept" @($why, $ctx.Remote)) ([System.Windows.Forms.ToolTipIcon]::Warning)
+            }
+        }
+        "apkpull" {
+            $targets = @($ctx.Targets)
+            $allOk = ($results.Count -eq $targets.Count -and $targets.Count -gt 0)
+            for ($i = 0; $i -lt $results.Count; $i++) {
+                $tgt = [string]$targets[$i]
+                $fileOk = (Test-AdbTransferOk $results[$i]) -and $tgt -and (Test-Path -LiteralPath $tgt)
+                if ($fileOk) { $fileOk = ((Get-Item -LiteralPath $tgt).Length -gt 1024) }
+                if (-not $fileOk) { $allOk = $false }
+            }
+            if ($allOk) {
+                if ($ctx.SubDir) {
+                    Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPullDone" @("$($ctx.SafePkg) ($($targets.Count) APK)", (T "ApkFolderDisp"))) ([System.Windows.Forms.ToolTipIcon]::Info)
+                    Start-Process "explorer.exe" -ArgumentList "`"$($ctx.SubDir)`""
+                } else {
+                    $leaf = Split-Path ([string]$targets[0]) -Leaf
+                    Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPullDone" @($leaf, (T "ApkFolderDisp"))) ([System.Windows.Forms.ToolTipIcon]::Info)
+                    Show-SavedLogInExplorer ([string]$targets[0])
+                }
+            } else {
+                # Never leave truncated / partial APKs that look valid
+                foreach ($tgt in $targets) {
+                    if ($tgt -and (Test-Path -LiteralPath $tgt)) { Remove-Item -LiteralPath $tgt -Force -ErrorAction SilentlyContinue }
+                }
+                if ($ctx.SubDir -and (Test-Path -LiteralPath $ctx.SubDir)) { Remove-Item -LiteralPath $ctx.SubDir -Recurse -Force -ErrorAction SilentlyContinue }
+                Show-Balloon (T "AppMgrBtnPull") (T "AppMgrPullFail" @($ctx.Pkg)) ([System.Windows.Forms.ToolTipIcon]::Error)
+            }
+        }
+        "bridge" {
+            Start-Sleep -Milliseconds 800
+            $st = Get-PrivilegeBridgeStatus $ctx.Serial
+            Update-BridgeMenuStatus $st
+            $running = ($st -and ($st.ShizukuRunning -or ($ctx.Kind -eq "Porter" -and $st.PorterRunning)))
+            if ($running) {
+                Show-Balloon (T "BridgeReconnectedTitle") (T "BridgeReconnectedBody" @($ctx.Kind, $script:BridgeStatusText)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            }
+        }
+    }
+}
+
+# Separate light timer for background adb jobs: keeps ticking while modal dialogs pause the main timer
+function Invoke-BackgroundPoll {
+    if ($script:BgPolling -or $script:ExitRequested) { return }
+    $script:BgPolling = $true
+    try { Update-BackgroundAdbTasks } catch {} finally { $script:BgPolling = $false }
+}
+
 # --- Main diagnostic loop (every 3 seconds) ---
 function Update-AdbStatus([bool]$forceBalloon = $false) {
     if ($script:IsUpdating) { return }
@@ -4578,6 +4902,7 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
     $devicesList = @()
     $usbSerial = $null
     $wifiSerial = $null
+    $offlineTcp = @()
 
     foreach ($rawLine in ($output -split "`r?`n")) {
         $line = $rawLine.Trim()
@@ -4594,8 +4919,9 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
             $state = "device"
         } elseif ($line -match '^(\S+)\s+unauthorized(\s|$)' -and $state -ne "device") {
             $state = "unauthorized"
-        } elseif ($line -match '^(\S+)\s+offline(\s|$)' -and $state -ne "device" -and $state -ne "unauthorized") {
-            $state = "offline"
+        } elseif ($line -match '^(\S+)\s+offline(\s|$)') {
+            if ($matches[1] -like '*:*') { $offlineTcp += $matches[1] }
+            if ($state -ne "device" -and $state -ne "unauthorized") { $state = "offline" }
         }
     }
 
@@ -4639,6 +4965,7 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
     }
 
     if ($state -eq "device" -and $selectedDev) {
+        if ($script:ChargeCutoffActive -and $script:ChargeCutoffSerial -and $script:ChargeCutoffSerial -ne $script:ActiveSerial) { $script:ChargeCutoffReconnect = $true }
         if ($script:CapsSerial -ne $script:ActiveSerial) {
             $script:CapsSerial = $script:ActiveSerial
             $caps = Get-DeviceCapabilities $script:ActiveSerial
@@ -4674,7 +5001,9 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
         $script:BatteryIsCharging   = $false
         $script:LastBatInfo         = $null
         $script:ChargeLimitNotified = $false
-        $script:ChargeCutoffActive  = $false
+        # Do NOT forget an active hardware cutoff: the sysfs node stays set on the phone until it is reset.
+        # It is re-enabled when that phone reconnects (Test-BatteryChargeLimit) or when the app exits.
+        if ($script:ChargeCutoffActive) { $script:ChargeCutoffReconnect = $true }
         $itemBatSummary.Text        = T "BatNoData"
         if ($script:CapsSerial -ne "") {
             $script:CapsSerial = ""
@@ -4715,7 +5044,12 @@ function Update-AdbStatus([bool]$forceBalloon = $false) {
             if (((Get-Date) - $script:LastAutoRestart).TotalSeconds -gt 30) {
                 $script:LastAutoRestart = Get-Date
                 Show-Balloon (T "OfflineTitle") (T "OfflineBody") ([System.Windows.Forms.ToolTipIcon]::Warning)
-                Restart-AdbServer $false
+                if ($offlineTcp.Count -gt 0) {
+                    # Stale Wi-Fi entry (phone left the network): drop it instead of killing the shared adb server
+                    foreach ($ot in $offlineTcp) { Invoke-Adb "disconnect $ot" 4000 | Out-Null }
+                } else {
+                    Restart-AdbServer $false
+                }
                 $script:LastState = "retry"
             }
         }
@@ -4869,6 +5203,7 @@ $itemBatResume.Add_Click({
     }
     $res = Set-PhoneChargingState $script:ActiveSerial $true
     $script:ChargeCutoffActive = $false
+    $script:ChargeCutoffSerial = $null
     if ($res.Success) {
         Show-Balloon (T "ResumeDoneTitle") (T "ResumeDoneBody") ([System.Windows.Forms.ToolTipIcon]::Info)
     } else {
@@ -4936,6 +5271,18 @@ $timer.Interval = 3000
 $timer.Add_Tick({ Update-AdbStatus $false })
 $timer.Start()
 
-Update-AdbStatus $false
-[System.Windows.Forms.Application]::Run()
-$mutex.ReleaseMutex()
+# Background adb jobs timer (push / APK install / pulls / bridge start)
+$script:BgTimer = New-Object System.Windows.Forms.Timer
+$script:BgTimer.Interval = 1500
+$script:BgTimer.Add_Tick({ Invoke-BackgroundPoll })
+$script:BgTimer.Start()
+
+try {
+    Update-AdbStatus $false
+    [System.Windows.Forms.Application]::Run()
+} finally {
+    try { $timer.Dispose() } catch {}
+    try { $script:BgTimer.Dispose() } catch {}
+    try { $mutex.ReleaseMutex() } catch {}
+    try { $mutex.Dispose() } catch {}
+}

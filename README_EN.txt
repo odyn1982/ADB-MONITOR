@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.6 (PL / EN) - COMPLETE USER MANUAL (EN)
+  ADB MONITOR v2.6.1 (PL / EN) - COMPLETE USER MANUAL (EN)
 ====================================================================
 
 1. WHAT IS ADB MONITOR?
@@ -20,7 +20,7 @@ drives, external SSDs/HDDs, card readers, USB hubs, mice, and keyboards
 
 2. PACKAGE CONTENTS & REQUIRED TOOLS
 --------------------------------------------------------------------
-A) Files included in ADB_Monitor_v2.6_Installer.zip:
+A) Files included in ADB_Monitor_v2.6.1_Installer.zip:
    - Install_ADB_Monitor.bat    [RECOMMENDED - GUI Installer]
      Bilingual Setup Wizard (EN / PL). Installs per-user (no admin
      rights required), can auto-download official Google adb.exe,
@@ -73,7 +73,8 @@ B) External Windows tools:
       * Pick in the installer (auto-copies to tools\ffmpeg\) or via Settings.
 
 C) Files & folders created automatically at runtime:
-   - adb_path.txt / scrcpy_path.txt : saved executable paths.
+   - adb_path.txt / scrcpy_path.txt / ffmpeg_path.txt :
+                                      saved executable paths.
    - adb_monitor_config.txt         : saved language (EN/PL), charge
                                       limit, popup alert, PC cutoff hook,
                                       Shizuku/Porter commands, GitHub repo.
@@ -161,12 +162,18 @@ Uninstall:
       input field on the phone (great for long passwords or codes).
     * Send file(s) to phone (adb push -> Download)...
       Multi-file picker that pushes files over ADB to /sdcard/Download
-      and triggers Android's Media Scanner immediately.
+      and triggers Android's Media Scanner immediately. The transfer runs
+      in the background (no time limit, the tray icon stays responsive)
+      and every file's result is verified and reported in a notification.
     * Record phone screen (MP4, up to 3 min)
       Start/Stop toggle — records phone screen, cleanly finalizes the
-      MP4 on stop, pulls it to Desktop, and removes the temp file.
+      MP4 on stop and pulls it to Desktop (in the background). The temp
+      file is removed from the phone only AFTER a verified download — if
+      the pull fails, the recording stays on the phone (path is shown).
     * Convert video (ffmpeg: GIF / smaller MP4 / MP3)...  (NEW in v2.6)
-      Converts recordings to compact MP4 (720p), high-quality animated
+      Converts recordings to compact MP4 (shorter side max 720 px, smaller
+      videos are never upscaled; never overwrites an existing file),
+      high-quality animated
       GIF (ideal for GitHub/Discord), or MP3 audio.
 
   [ADB over Wi-Fi]
@@ -191,7 +198,7 @@ Uninstall:
       SD Card storage usage (df -h).
     * Open ADB Console (CMD)       : opens Command Prompt in adb folder.
     * Take Screenshot              : saves PNG to Desktop + Clipboard.
-    * Install APK file...          : installs .apk via "adb install -r".
+    * Install APK file...          : installs .apk via "adb install -r" (in the background).
     * Mirror Phone Screen (scrcpy) — 4 profiles:
         1. Standard
         2. Turn phone screen off (--turn-screen-off --stay-awake)
@@ -206,7 +213,9 @@ Uninstall:
            - Disable / Debloat (pm disable-user --user 0)
            - Uninstall for user 0 (pm uninstall -k --user 0)
            - Enable / Restore (cmd package install-existing + pm enable)
-        2. Quick Export APK from phone...
+        2. Quick Export APK from phone... (opens the App Manager with
+           search; the export runs in the background and incomplete APK
+           files are removed automatically).
         3. Clear app caches system-wide (pm trim-caches)
         4. Force-Stop current foreground app.
     * Error Logs / Diagnostics (ROM) — saves to Desktop\ADB_Logs with
@@ -235,6 +244,10 @@ Uninstall:
     * Hardware charge cutoff on phone (root only) + Resume charging.
       Note: unrooted Android blocks writing to kernel charging sysfs
       nodes; leave this unchecked on non-rooted devices.
+      IMPORTANT: the hardware cutoff is stored on the phone and stays
+      active until "Resume charging" or a phone reboot. ADB Monitor
+      resumes charging automatically when it exits and when the same
+      phone is reconnected (if the battery has dropped below the limit).
 
   [Shizuku / Porter / SD Maid SE]
     * Live status check for Shizuku, Porter
