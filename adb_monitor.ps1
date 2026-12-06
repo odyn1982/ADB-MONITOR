@@ -63,6 +63,11 @@ $script:ScreenRecProcess    = $null
 $script:ScreenRecRemotePath = $null
 $script:ScreenRecLocalPath  = $null
 $script:ScreenRecSerial     = $null
+$script:FfmpegProcess       = $null
+$script:FfmpegSrcFile       = $null
+$script:FfmpegDstFile       = $null
+$script:FfmpegOutFile       = $null
+$script:FfmpegErrFile       = $null
 $script:IsUpdating          = $false
 $script:DeviceCaps          = $null
 $script:CapsSerial          = ""
@@ -511,6 +516,8 @@ $script:Strings = @{
         ConvDoneBody             = "Zapisano {0} ({1} -> {2})."
         ConvErrTitle             = "Konwersja wideo (ffmpeg) - Błąd"
         ConvErrMsg               = "Nie udało się przekonwertować pliku ({0})."
+        MenuConvertVideoBusy     = "Konwertowanie wideo w toku (ffmpeg)..."
+        ConvBusyBody             = "Konwersja wideo w tle już trwa. Poczekaj na powiadomienie o zakończeniu."
     }
     EN = @{
         DefaultPhone             = "Android Smartphone"
@@ -949,6 +956,8 @@ $script:Strings = @{
         ConvDoneBody             = "Saved {0} ({1} -> {2})."
         ConvErrTitle             = "Video Conversion (ffmpeg) - Error"
         ConvErrMsg               = "Failed to convert video ({0})."
+        MenuConvertVideoBusy     = "Converting video in progress (ffmpeg)..."
+        ConvBusyBody             = "A background video conversion is already running. Please wait for completion."
     }
 }
 
@@ -1026,7 +1035,7 @@ function Invoke-WithPausedTimer([scriptblock]$action) {
     }
 }
 
-function ConvertTo-WinCrtDoubleQuoted([string]$text) {
+function ConvertTo-WinCrtDoubleQuoted([string]$text, [bool]$followedByDoubleQuote = $true) {
     if ($null -eq $text) { return "" }
     $sb = New-Object System.Text.StringBuilder
     $bs = 0
@@ -1043,7 +1052,7 @@ function ConvertTo-WinCrtDoubleQuoted([string]$text) {
             [void]$sb.Append($ch)
         }
     }
-    if ($bs -gt 0) { [void]$sb.Append(('\' * $bs)) }
+    if ($followedByDoubleQuote -and $bs -gt 0) { [void]$sb.Append(('\' * $bs)) }
     return $sb.ToString()
 }
 
@@ -2544,7 +2553,7 @@ function Apply-UiLanguage {
     $itemTypeClip.Text        = T "MenuTypeClip"
     $itemPushFile.Text        = T "MenuPushFile"
     $itemScreenRec.Text       = if ($script:ScreenRecProcess) { T "MenuScreenRecStop" } else { T "MenuScreenRec" }
-    $itemConvertVideo.Text    = T "MenuConvertVideo"
+    $itemConvertVideo.Text    = if ($script:FfmpegProcess) { T "MenuConvertVideoBusy" } else { T "MenuConvertVideo" }
     $menuWifi.Text            = T "MenuWifi"
     $itemWifiConn.Text        = T "MenuWifiConn"
     $itemWifiPair11.Text      = T "MenuWifiPair11"
@@ -2735,7 +2744,7 @@ function Open-ClipboardUrlOnPhone {
         return
     }
 
-    $safeUrl = ConvertTo-WinCrtDoubleQuoted ($clip.Replace("'", "'\''"))
+    $safeUrl = ConvertTo-WinCrtDoubleQuoted ($clip.Replace("'", "'\''")) $false
     $res = Invoke-Adb "-s `"$($script:ActiveSerial)`" shell `"am start -a android.intent.action.VIEW -d '$safeUrl'`"" 5000 $true
     if ($res -match 'Error:|Exception') {
         Show-Balloon (T "UrlTitle") (T "UrlErr" @($res)) ([System.Windows.Forms.ToolTipIcon]::Error)
@@ -2775,7 +2784,7 @@ function Send-ClipboardTextToPhone {
 
     # Escape characters for Android `input text` inside single-quoted shell arg + Windows CRT argument quoting
     $shellSafe = $asciiText.Replace("'", "'\''").Replace(" ", "%s")
-    $escaped   = ConvertTo-WinCrtDoubleQuoted $shellSafe
+    $escaped   = ConvertTo-WinCrtDoubleQuoted $shellSafe $false
     Invoke-Adb "-s `"$($script:ActiveSerial)`" shell `"input text '$escaped'`"" 8000 | Out-Null
     if ($wasNormalized) {
         Show-Balloon (T "TextTitle") (T "TextSentAscii" @($asciiText.Length)) ([System.Windows.Forms.ToolTipIcon]::Info)
@@ -3163,6 +3172,10 @@ function Start-ScrcpyProfile([string]$profile) {
 }
 
 function Convert-VideoWithFfmpeg {
+    if ($script:FfmpegProcess) {
+        Show-Balloon (T "ConvTitle") (T "ConvBusyBody") ([System.Windows.Forms.ToolTipIcon]::Info)
+        return
+    }
     if (-not (Find-Ffmpeg $true)) { return }
 
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
@@ -3244,56 +3257,48 @@ function Convert-VideoWithFfmpeg {
 
     $srcDir  = Split-Path -Parent $srcFile
     $baseNam = [System.IO.Path]::GetFileNameWithoutExtension($srcFile)
-    switch ($mode) {
+    $dstFile = switch ($mode) {
+        "gif"   { Join-Path $srcDir "${baseNam}.gif" }
+        "mp3"   { Join-Path $srcDir "${baseNam}.mp3" }
+        default { Join-Path $srcDir "${baseNam}_compact.mp4" }
+    }
+    # Prevent destroying source file in-place if input already has the target extension
+    if ([System.IO.Path]::GetFullPath($dstFile) -ieq [System.IO.Path]::GetFullPath($srcFile)) {
+        $ext = [System.IO.Path]::GetExtension($dstFile)
+        $dstFile = Join-Path $srcDir "${baseNam}_converted${ext}"
+    }
+
+    $ffArgs = switch ($mode) {
         "gif" {
-            $dstFile = Join-Path $srcDir "${baseNam}.gif"
-            $ffArgs  = "-y -i `"$srcFile`" -vf `"fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`" `"$dstFile`""
+            "-y -i `"$srcFile`" -vf `"fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`" `"$dstFile`""
         }
         "mp3" {
-            $dstFile = Join-Path $srcDir "${baseNam}.mp3"
-            $ffArgs  = "-y -i `"$srcFile`" -vn -c:a libmp3lame -b:a 192k `"$dstFile`""
+            "-y -i `"$srcFile`" -vn -c:a libmp3lame -b:a 192k `"$dstFile`""
         }
         default {
-            $dstFile = Join-Path $srcDir "${baseNam}_compact.mp4"
-            $ffArgs  = "-y -i `"$srcFile`" -vf `"scale='min(720,iw)':-2`" -c:v libx264 -crf 26 -preset fast -c:a aac -b:a 128k -movflags +faststart `"$dstFile`""
+            "-y -i `"$srcFile`" -vf `"scale='trunc(min(720,iw)/2)*2':-2`" -pix_fmt yuv420p -c:v libx264 -crf 26 -preset fast -c:a aac -b:a 128k -movflags +faststart `"$dstFile`""
         }
     }
 
-    Show-Balloon (T "ConvTitle") (T "ConvWorking" @($leaf)) ([System.Windows.Forms.ToolTipIcon]::Info)
-    [System.Windows.Forms.Application]::DoEvents()
-
-    $p = $null
     try {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $script:FfmpegPath
-        $psi.Arguments = $ffArgs
-        $psi.WorkingDirectory = Split-Path -Parent $script:FfmpegPath
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $p = [System.Diagnostics.Process]::Start($psi)
-        $outTask = $p.StandardOutput.ReadToEndAsync()
-        $errTask = $p.StandardError.ReadToEndAsync()
-        if (-not $p.WaitForExit(300000)) {
-            try { $p.Kill() } catch {}
-            throw "Timeout (5 min)"
-        }
-        if ($p.ExitCode -eq 0 -and (Test-Path $dstFile) -and ((Get-Item $dstFile).Length -gt 512)) {
-            $oldSz = Format-FileSize ((Get-Item $srcFile).Length)
-            $newSz = Format-FileSize ((Get-Item $dstFile).Length)
-            $dstLeaf = Split-Path -Leaf $dstFile
-            Show-Balloon (T "ConvDoneTitle") (T "ConvDoneBody" @($dstLeaf, $oldSz, $newSz)) ([System.Windows.Forms.ToolTipIcon]::Info)
-            Show-SavedLogInExplorer $dstFile
-        } else {
-            $errSnippet = if ($errTask.Result) { ($errTask.Result -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 2) -join " " } else { "ExitCode=$($p.ExitCode)" }
-            if ($errSnippet.Length -gt 140) { $errSnippet = $errSnippet.Substring(0, 140) + "..." }
-            Show-Balloon (T "ConvErrTitle") (T "ConvErrMsg" @($errSnippet)) ([System.Windows.Forms.ToolTipIcon]::Error)
-        }
+        $stamp = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
+        $ffOut = Join-Path $env:TEMP "adb_monitor_ffmpeg_${stamp}.out"
+        $ffErr = Join-Path $env:TEMP "adb_monitor_ffmpeg_${stamp}.err"
+        $ffDir = Split-Path -Parent $script:FfmpegPath
+
+        $p = Start-Process -FilePath $script:FfmpegPath -ArgumentList $ffArgs -WorkingDirectory $ffDir -RedirectStandardOutput $ffOut -RedirectStandardError $ffErr -WindowStyle Hidden -PassThru
+
+        $script:FfmpegProcess = $p
+        $script:FfmpegSrcFile = $srcFile
+        $script:FfmpegDstFile = $dstFile
+        $script:FfmpegOutFile = $ffOut
+        $script:FfmpegErrFile = $ffErr
+
+        $itemConvertVideo.Text    = T "MenuConvertVideoBusy"
+        $itemConvertVideo.Enabled = $false
+        Show-Balloon (T "ConvTitle") (T "ConvWorking" @($leaf)) ([System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
         Show-Balloon (T "ConvErrTitle") (T "ConvErrMsg" @($_.Exception.Message)) ([System.Windows.Forms.ToolTipIcon]::Error)
-    } finally {
-        if ($p) { try { $p.Dispose() } catch {} }
     }
 }
 
@@ -3793,6 +3798,13 @@ function Close-AppCleanly {
         if ($script:BugreportOutFile -and (Test-Path $script:BugreportOutFile)) { Remove-Item $script:BugreportOutFile -Force -ErrorAction SilentlyContinue }
         if ($script:BugreportErrFile -and (Test-Path $script:BugreportErrFile)) { Remove-Item $script:BugreportErrFile -Force -ErrorAction SilentlyContinue }
     }
+    if ($script:FfmpegProcess) {
+        try { if (-not $script:FfmpegProcess.HasExited) { $script:FfmpegProcess.Kill() } } catch {}
+        try { $script:FfmpegProcess.Dispose() } catch {}
+        $script:FfmpegProcess = $null
+        if ($script:FfmpegOutFile -and (Test-Path $script:FfmpegOutFile)) { Remove-Item $script:FfmpegOutFile -Force -ErrorAction SilentlyContinue }
+        if ($script:FfmpegErrFile -and (Test-Path $script:FfmpegErrFile)) { Remove-Item $script:FfmpegErrFile -Force -ErrorAction SilentlyContinue }
+    }
     if ($notify) {
         try { $notify.Visible = $false; $notify.Dispose() } catch {}
     }
@@ -3856,6 +3868,12 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
                 $ef = Join-Path $srcBase $extraFile
                 if (Test-Path $ef) { Copy-Item -Path $ef -Destination (Join-Path $stageDir $extraFile) -Force }
             }
+            $srcToolsReadme = Join-Path $srcBase "tools\README_TOOLS.txt"
+            if (Test-Path $srcToolsReadme) {
+                $stTools = Join-Path $stageDir "tools"
+                if (-not (Test-Path $stTools)) { New-Item -ItemType Directory -Path $stTools -Force | Out-Null }
+                Copy-Item -Path $srcToolsReadme -Destination (Join-Path $stTools "README_TOOLS.txt") -Force
+            }
         } elseif ($assetName -match '(?i)\.ps1$') {
             $rawCheck = Get-Content -Path $dlPath -TotalCount 5 -Encoding UTF8 -ErrorAction SilentlyContinue
             if (($rawCheck -join "`n") -notmatch 'ADB Monitor') { throw (T "UpdInvalidFile") }
@@ -3875,6 +3893,11 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
         if ($script:BugreportProcess) {
             try { if (-not $script:BugreportProcess.HasExited) { $script:BugreportProcess.Kill() } } catch {}
             $script:BugreportProcess = $null
+        }
+        if ($script:FfmpegProcess) {
+            try { if (-not $script:FfmpegProcess.HasExited) { $script:FfmpegProcess.Kill() } } catch {}
+            try { $script:FfmpegProcess.Dispose() } catch {}
+            $script:FfmpegProcess = $null
         }
 
         # Save update plan as JSON (immune to drive-root trailing backslashes like E:\ and spaces)
@@ -3921,6 +3944,11 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
             '        foreach ($doc in @("INSTRUKCJA.txt", "README_EN.txt")) {',
             '            $sd = Join-Path $plan.StageDir $doc',
             '            if (Test-Path $sd) { Copy-Item -Path $sd -Destination (Join-Path $plan.TargetDir $doc) -Force -ErrorAction SilentlyContinue }',
+            '        }',
+            '        $stToolsDoc = Join-Path $plan.StageDir "tools\README_TOOLS.txt"',
+            '        $dstToolsDir = Join-Path $plan.TargetDir "tools"',
+            '        if ((Test-Path $stToolsDoc) -and (Test-Path $dstToolsDir)) {',
+            '            Copy-Item -Path $stToolsDoc -Destination (Join-Path $dstToolsDir "README_TOOLS.txt") -Force -ErrorAction SilentlyContinue',
             '        }',
             '        $stUninst = Join-Path $plan.StageDir "Uninstall_ADB_Monitor.bat"',
             '        $dstUninst = Join-Path $plan.TargetDir "Uninstall_ADB_Monitor.bat"',
@@ -4465,6 +4493,43 @@ function Check-BackgroundLogs {
             Show-Balloon (T "BugFailTitle") $errMsg ([System.Windows.Forms.ToolTipIcon]::Error)
         }
     }
+
+    if ($script:FfmpegProcess -and $script:FfmpegProcess.HasExited) {
+        $pFf     = $script:FfmpegProcess
+        $srcFile = $script:FfmpegSrcFile
+        $dstFile = $script:FfmpegDstFile
+        $ffOut   = $script:FfmpegOutFile
+        $ffErr   = $script:FfmpegErrFile
+        $exitCd  = try { $pFf.ExitCode } catch { -1 }
+
+        $script:FfmpegProcess     = $null
+        $script:FfmpegSrcFile     = $null
+        $script:FfmpegDstFile     = $null
+        $script:FfmpegOutFile     = $null
+        $script:FfmpegErrFile     = $null
+        $itemConvertVideo.Text    = T "MenuConvertVideo"
+        $itemConvertVideo.Enabled = $true
+        try { $pFf.Dispose() } catch {}
+
+        $errTxt = ""
+        if ($ffErr -and (Test-Path $ffErr)) {
+            $errTxt = (Get-Content $ffErr -Raw -ErrorAction SilentlyContinue)
+        }
+        if ($ffOut -and (Test-Path $ffOut)) { Remove-Item $ffOut -Force -ErrorAction SilentlyContinue }
+        if ($ffErr -and (Test-Path $ffErr)) { Remove-Item $ffErr -Force -ErrorAction SilentlyContinue }
+
+        if ($exitCd -eq 0 -and $dstFile -and (Test-Path $dstFile) -and ((Get-Item $dstFile).Length -gt 512)) {
+            $oldSz   = if ($srcFile -and (Test-Path $srcFile)) { Format-FileSize ((Get-Item $srcFile).Length) } else { "?" }
+            $newSz   = Format-FileSize ((Get-Item $dstFile).Length)
+            $dstLeaf = Split-Path -Leaf $dstFile
+            Show-Balloon (T "ConvDoneTitle") (T "ConvDoneBody" @($dstLeaf, $oldSz, $newSz)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            Show-SavedLogInExplorer $dstFile
+        } else {
+            $errSnippet = if ($errTxt) { ($errTxt -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 2) -join " " } else { "ExitCode=$exitCd" }
+            if ($errSnippet.Length -gt 140) { $errSnippet = $errSnippet.Substring(0, 140) + "..." }
+            Show-Balloon (T "ConvErrTitle") (T "ConvErrMsg" @($errSnippet)) ([System.Windows.Forms.ToolTipIcon]::Error)
+        }
+    }
 }
 
 function Open-LogsFolder {
@@ -4712,7 +4777,7 @@ $itemCmd.Add_Click({
         if (-not $extraDirs.Contains($fd)) { $extraDirs.Add($fd) }
     }
     $pathAdd = ($extraDirs -join ";")
-    Start-Process "cmd.exe" -WorkingDirectory $adbDir -ArgumentList "/k title $(T 'CmdTitle') & set `"PATH=$pathAdd;%PATH%`" & adb devices"
+    Start-Process "cmd.exe" -WorkingDirectory $adbDir -ArgumentList "/k title $(T 'CmdTitle') & set `"ADB=$($script:AdbPath)`" & set `"PATH=$pathAdd;%PATH%`" & adb devices"
 })
 $itemScreenshot.Add_Click({ Take-Screenshot })
 $itemApk.Add_Click({ Install-Apk })

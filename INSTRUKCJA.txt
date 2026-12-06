@@ -102,8 +102,8 @@ Metoda 2 (Wersja przenośna / Portable — np. na pendrive):
      2. Wybierz folder docelowy na pendrive'ie (kreator sam podpowie
         wykryty dysk USB, np. E:\ADB_Monitor_Portable).
      3. Kliknij "Utwórz Portable" — instalator skopiuje skrypt, ikony,
-        instrukcje, dołączy adb.exe (+ DLL) w podfolderze platform-tools
-        z relatywną ścieżką i utworzy plik "Start_ADB_Monitor.bat".
+        instrukcje, dołączy wybrane narzędzia (adb / scrcpy / ffmpeg)
+        w folderze tools\ z relatywnymi ścieżkami i utworzy "Start_ADB_Monitor.bat".
      4. Na dowolnym komputerze Windows (niezależnie od litery dysku)
         uruchamiaj program dwuklikiem na "Start_ADB_Monitor.bat".
         System Windows nie jest w żaden sposób modyfikowany.
@@ -263,7 +263,7 @@ Odinstalowanie:
     * Sprawdź aktualizacje (GitHub)... / Ustaw repozytorium GitHub...  (NOWOŚĆ w v2.6)
       Sprawdza najnowsze wydania w https://github.com/odyn1982/ADB-MONITOR
       i potrafi AUTOMATYCZNIE pobrać paczkę ZIP, podmienić pliki programu
-      (z zachowaniem ustawień i platform-tools) oraz zrestartować aplikację!
+      (z zachowaniem ustawień i folderu tools\) oraz zrestartować aplikację!
     * Zmień ścieżkę adb.exe / scrcpy.exe / ffmpeg.exe
     * Otwórz folder narzędzi (tools\).
 

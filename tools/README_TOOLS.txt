@@ -9,7 +9,8 @@ ADB Monitor automatycznie wykrywa narzędzia umieszczone tutaj
 samodzielnie również z pendrive'a w trybie Portable):
 
   tools\adb\      -> JEDYNA, najnowsza kopia adb.exe (+ AdbWinApi.dll,
-                     AdbWinUsbApi.dll, libwinpthread-1.dll, fastboot.exe).
+                     AdbWinUsbApi.dll, libwinpthread-1.dll oraz fastboot.exe
+                     i mke2fs/make_f2fs, jeśli pochodzą z Platform-Tools).
                      Instalator porównuje wersje (adb version) między
                      wskazanym/pobranym adb.exe a adb.exe z paczki scrcpy
                      i kopiuje tutaj wyłącznie najnowszą wersję.
@@ -36,7 +37,8 @@ priority than the system PATH, making both standard and Portable USB
 setups completely self-contained):
 
   tools\adb\      -> SINGLE newest adb.exe (+ AdbWinApi.dll,
-                     AdbWinUsbApi.dll, libwinpthread-1.dll, fastboot.exe).
+                     AdbWinUsbApi.dll, libwinpthread-1.dll plus fastboot.exe
+                     and mke2fs/make_f2fs when installed from Platform-Tools).
                      The installer compares versions (adb version) between
                      selected/downloaded adb.exe and scrcpy's bundled adb.exe
                      and keeps only the newest version here.

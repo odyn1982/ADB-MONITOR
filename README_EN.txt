@@ -102,8 +102,8 @@ Method 2 (Portable Mode — e.g., USB Flash Drive):
      2. Select a destination folder on your USB drive (the wizard
         auto-suggests a connected removable drive, e.g., E:\ADB_Monitor_Portable).
      3. Click "Create Portable" — the wizard copies the script, icons,
-        manuals, bundles adb.exe (+ DLLs) into platform-tools\ using a
-        relative path, and creates "Start_ADB_Monitor.bat".
+        manuals, bundles selected tools (adb / scrcpy / ffmpeg) into
+        tools\ using relative paths, and creates "Start_ADB_Monitor.bat".
      4. On any Windows PC (regardless of assigned drive letter),
         double-click "Start_ADB_Monitor.bat" to run ADB Monitor.
         No Windows shortcuts or registry entries are created.
@@ -257,7 +257,7 @@ Uninstall:
     * Check for updates (GitHub)... / Set GitHub repository...  (NEW in v2.6)
       Queries https://github.com/odyn1982/ADB-MONITOR for newer releases
       and can AUTOMATICALLY download the release ZIP, update program files
-      (preserving your settings & platform-tools), and relaunch the app!
+      (preserving your settings & tools\ folder), and relaunch the app!
     * Change adb.exe / scrcpy.exe / ffmpeg.exe path
     * Open tools folder (tools\).
 
