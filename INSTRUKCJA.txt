@@ -73,9 +73,55 @@ B) Zewnętrzne narzędzia Windows:
       * Pobieranie: https://www.gyan.dev/ffmpeg/builds/ lub github.com/BtbN/FFmpeg-Builds
       * Wskaż w instalatorze (kopiowany do tools\ffmpeg\) lub w Ustawieniach.
 
+   5. gnirehtet (gnirehtet.exe + gnirehtet.apk) - [OPCJONALNE, v2.7]
+      Internet z komputera do telefonu przez kabel USB (reverse tethering).
+      * Pobieranie: https://github.com/Genymobile/gnirehtet/releases
+        -> plik gnirehtet-rust-win64-v*.zip (wersja Rust, bez Javy).
+      * Rozpakuj i wskaż gnirehtet.exe w instalatorze albo skopiuj ręcznie
+        gnirehtet.exe i gnirehtet.apk do tools\gnirehtet\.
+        adb.exe z tej paczki NIE jest potrzebny (używany jest tools\adb\).
+      * Przy pierwszym uruchomieniu zatwierdź na telefonie prośbę o VPN.
+
+   6. aapt2 (aapt2.exe) - [OPCJONALNE, v2.7]
+      Okno z informacjami o APK przed instalacją (nazwa, wersja, min. SDK,
+      uprawnienia, ikona). Bez aapt2 instalacja działa normalnie, tylko
+      bez tego okna.
+      * Jeśli masz Android Studio, nic nie trzeba robić - aapt2 jest
+        wykrywany automatycznie z %LOCALAPPDATA%\Android\Sdk\build-tools\.
+      * Bez Android Studio: https://maven.google.com/web/index.html
+        -> com.android.tools.build -> aapt2 -> najnowsza wersja
+        -> plik aapt2-<wersja>-windows.jar. To zwykłe archiwum ZIP: zmień
+        rozszerzenie na .zip, rozpakuj i skopiuj aapt2.exe do tools\aapt2\
+        (lub wskaż w instalatorze).
+
+   7. bundletool (bundletool-all-*.jar) + Java 11+ - [OPCJONALNE, v2.7]
+      Instalacja plików .aab (Android App Bundle).
+      * bundletool: https://github.com/google/bundletool/releases
+        -> plik bundletool-all-<wersja>.jar -> tools\bundletool\
+        (lub wskaż w instalatorze).
+      * Java (JRE 11 lub nowsza), np. Eclipse Temurin: https://adoptium.net
+        Zainstaluj normalnie (wykrywana przez PATH / JAVA_HOME) albo - dla
+        trybu Portable - rozpakuj wersję ZIP tak, aby istniał plik
+        tools\jre\bin\java.exe. Java z Android Studio też jest wykrywana.
+
+   Docelowy układ folderu tools\ (wszystkie poza adb są opcjonalne):
+      tools\adb\         adb.exe, AdbWinApi.dll, AdbWinUsbApi.dll
+      tools\scrcpy\      scrcpy.exe, scrcpy-server, *.dll
+      tools\ffmpeg\      ffmpeg.exe (+ DLL w wersji shared)
+      tools\gnirehtet\   gnirehtet.exe, gnirehtet.apk
+      tools\aapt2\       aapt2.exe
+      tools\bundletool\  bundletool-all-<wersja>.jar
+      tools\jre\         Java (bin\java.exe) - tylko jeśli nie jest zainstalowana
+   Ścieżki można też zmienić później: Ustawienia -> Ścieżka ...
+   Lista Universal Android Debloater NIE trafia do tools\ - program pobiera
+   ją sam (Menedżer aplikacji -> Pobierz listę UAD).
+
 C) Pliki i foldery tworzone automatycznie podczas pracy:
-   - adb_path.txt / scrcpy_path.txt / ffmpeg_path.txt :
+   - adb_path.txt / scrcpy_path.txt / ffmpeg_path.txt /
+     gnirehtet_path.txt / aapt2_path.txt / bundletool_path.txt :
                                       zapamiętane ścieżki do narzędzi.
+   - uad_lists.json                 : pobrana lista UAD (ocena ryzyka).
+   - adb_monitor_debug.log          : dziennik błędów programu.
    - adb_monitor_config.txt         : język (PL/EN), limit ładowania,
                                       alarm okienkowy, komenda PC,
                                       komendy Shizuku/Porter, repo GitHub.

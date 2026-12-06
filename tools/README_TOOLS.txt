@@ -25,15 +25,19 @@ samodzielnie również z pendrive'a w trybie Portable):
 Narzędzia opcjonalne (v2.7) - instalator ich nie pobiera; wskaż je w
 instalatorze (skopiuje je tutaj) albo wrzuć ręcznie:
   tools\gnirehtet\  -> gnirehtet.exe + gnirehtet.apk (wersja Rust, win64)
-                       z github.com/Genymobile/gnirehtet - internet z PC
+                       z github.com/Genymobile/gnirehtet/releases
+                       (plik gnirehtet-rust-win64-v*.zip) - internet z PC
                        do telefonu przez USB (reverse tethering).
-  tools\aapt2\      -> aapt2.exe (z Android SDK build-tools) - okno
+  tools\aapt2\      -> aapt2.exe (Android SDK build-tools albo plik
+                       aapt2-<wersja>-windows.jar z maven.google.com,
+                       rozpakowany jak ZIP) - okno
                        z informacjami o APK przed instalacją (nazwa,
                        wersja, min. SDK, uprawnienia, ikona). Wykrywany
                        też automatycznie z %LOCALAPPDATA%\Android\Sdk.
   tools\bundletool\ -> bundletool-all-*.jar (github.com/google/bundletool)
                        do instalacji plików .aab. Wymaga Javy 11+
-                       (tools\jre\bin\java.exe, JAVA_HOME lub PATH).
+                       (tools\jre\bin\java.exe, JAVA_HOME lub PATH),
+                       np. Eclipse Temurin z adoptium.net.
 
 Lista Universal Android Debloater (opis i ocena ryzyka pakietów w
 Menedżerze aplikacji) jest pobierana na żądanie z repozytorium
@@ -72,15 +76,19 @@ setups completely self-contained):
 Optional tools (v2.7) - the installer does not download them; pick them in
 the installer (it copies them here) or add them manually:
   tools\gnirehtet\  -> gnirehtet.exe + gnirehtet.apk (Rust build, win64)
-                       from github.com/Genymobile/gnirehtet - PC internet
+                       from github.com/Genymobile/gnirehtet/releases
+                       (gnirehtet-rust-win64-v*.zip) - PC internet
                        to the phone over USB (reverse tethering).
-  tools\aapt2\      -> aapt2.exe (Android SDK build-tools) - APK info
+  tools\aapt2\      -> aapt2.exe (Android SDK build-tools, or the
+                       aapt2-<version>-windows.jar from maven.google.com,
+                       extracted like a ZIP) - APK info
                        dialog before installing (name, version, min SDK,
                        permissions, icon). Also auto-detected from
                        %LOCALAPPDATA%\Android\Sdk.
   tools\bundletool\ -> bundletool-all-*.jar (github.com/google/bundletool)
                        to install .aab files. Needs Java 11+
-                       (tools\jre\bin\java.exe, JAVA_HOME or PATH).
+                       (tools\jre\bin\java.exe, JAVA_HOME or PATH),
+                       e.g. Eclipse Temurin from adoptium.net.
 
 The Universal Android Debloater list (package descriptions and risk
 ratings in the App Manager) is downloaded on demand from the

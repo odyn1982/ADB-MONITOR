@@ -73,9 +73,55 @@ B) External Windows tools:
       * Download: https://www.gyan.dev/ffmpeg/builds/ or github.com/BtbN/FFmpeg-Builds
       * Pick in the installer (auto-copies to tools\ffmpeg\) or via Settings.
 
+   5. gnirehtet (gnirehtet.exe + gnirehtet.apk) - [OPTIONAL, v2.7]
+      PC internet to the phone over the USB cable (reverse tethering).
+      * Download: https://github.com/Genymobile/gnirehtet/releases
+        -> gnirehtet-rust-win64-v*.zip (Rust build, no Java needed).
+      * Unzip and pick gnirehtet.exe in the installer, or copy
+        gnirehtet.exe and gnirehtet.apk into tools\gnirehtet\ yourself.
+        The adb.exe in that package is NOT needed (tools\adb\ is used).
+      * On first start accept the VPN request on the phone.
+
+   6. aapt2 (aapt2.exe) - [OPTIONAL, v2.7]
+      APK info dialog before installing (name, version, min SDK,
+      permissions, icon). Without aapt2 installing still works, just
+      without this dialog.
+      * With Android Studio nothing is needed - aapt2 is detected
+        automatically in %LOCALAPPDATA%\Android\Sdk\build-tools\.
+      * Without Android Studio: https://maven.google.com/web/index.html
+        -> com.android.tools.build -> aapt2 -> newest version
+        -> aapt2-<version>-windows.jar. It is a plain ZIP archive: rename it
+        to .zip, extract and copy aapt2.exe into tools\aapt2\ (or pick it
+        in the installer).
+
+   7. bundletool (bundletool-all-*.jar) + Java 11+ - [OPTIONAL, v2.7]
+      Installs .aab files (Android App Bundle).
+      * bundletool: https://github.com/google/bundletool/releases
+        -> bundletool-all-<version>.jar -> tools\bundletool\
+        (or pick it in the installer).
+      * Java (JRE 11 or newer), e.g. Eclipse Temurin: https://adoptium.net
+        Install it normally (found via PATH / JAVA_HOME) or - for Portable
+        mode - extract the ZIP build so that tools\jre\bin\java.exe exists.
+        Android Studio's bundled Java is detected too.
+
+   Target layout of the tools\ folder (everything except adb is optional):
+      tools\adb\         adb.exe, AdbWinApi.dll, AdbWinUsbApi.dll
+      tools\scrcpy\      scrcpy.exe, scrcpy-server, *.dll
+      tools\ffmpeg\      ffmpeg.exe (+ DLLs of a shared build)
+      tools\gnirehtet\   gnirehtet.exe, gnirehtet.apk
+      tools\aapt2\       aapt2.exe
+      tools\bundletool\  bundletool-all-<version>.jar
+      tools\jre\         Java (bin\java.exe) - only if Java is not installed
+   Paths can be changed later: Settings -> ... path.
+   The Universal Android Debloater list does NOT go into tools\ - the app
+   downloads it itself (App Manager -> Download UAD list).
+
 C) Files & folders created automatically at runtime:
-   - adb_path.txt / scrcpy_path.txt / ffmpeg_path.txt :
+   - adb_path.txt / scrcpy_path.txt / ffmpeg_path.txt /
+     gnirehtet_path.txt / aapt2_path.txt / bundletool_path.txt :
                                       saved executable paths.
+   - uad_lists.json                 : downloaded UAD list (risk ratings).
+   - adb_monitor_debug.log          : the program's error log.
    - adb_monitor_config.txt         : saved language (EN/PL), charge
                                       limit, popup alert, PC cutoff hook,
                                       Shizuku/Porter commands, GitHub repo.
