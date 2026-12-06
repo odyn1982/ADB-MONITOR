@@ -1,0 +1,615 @@
+@echo off
+setlocal
+set "BAT_FILE=%~f0"
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$c=[System.IO.File]::ReadAllText($env:BAT_FILE,[System.Text.Encoding]::UTF8);$m='###PS_'+'START###';$i=$c.IndexOf($m);if($i -ge 0){&([scriptblock]::Create($c.Substring($i+$m.Length)))}"
+exit /b %errorlevel%
+###PS_START###
+# ============================================================
+# ADB Monitor v2.6 - Bilingual GUI Installer + Portable Creator (PL / EN)
+# ============================================================
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+$InstallerDir        = Split-Path -Parent $env:BAT_FILE
+$AppVersion          = "2.6"
+$UninstallBatBase64  = "QGVjaG8gb2ZmDQpzZXRsb2NhbA0Kc2V0ICJCQVRfRklMRT0lfmYwIg0KcG93ZXJzaGVsbC5leGUgLU5vUHJvZmlsZSAtU1RBIC1FeGVjdXRpb25Qb2xpY3kgQnlwYXNzIC1XaW5kb3dTdHlsZSBIaWRkZW4gLUNvbW1hbmQgIiRjPVtTeXN0ZW0uSU8uRmlsZV06OlJlYWRBbGxUZXh0KCRlbnY6QkFUX0ZJTEUsW1N5c3RlbS5UZXh0LkVuY29kaW5nXTo6VVRGOCk7JG09JyMjI1BTXycrJ1NUQVJUIyMjJzskaT0kYy5JbmRleE9mKCRtKTtpZigkaSAtZ2UgMCl7Jihbc2NyaXB0YmxvY2tdOjpDcmVhdGUoJGMuU3Vic3RyaW5nKCRpKyRtLkxlbmd0aCkpKX0iDQpleGl0IC9iICVlcnJvcmxldmVsJQ0KIyMjUFNfU1RBUlQjIyMNCiMgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09DQojIEFEQiBNb25pdG9yIHYyLjYgLSBVbmluc3RhbGxlciAoUEwgLyBFTikNCiMgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09DQpBZGQtVHlwZSAtQXNzZW1ibHlOYW1lIFN5c3RlbS5XaW5kb3dzLkZvcm1zDQpBZGQtVHlwZSAtQXNzZW1ibHlOYW1lIFN5c3RlbS5EcmF3aW5nDQoNCiRJbnN0YWxsZXJEaXIgPSBTcGxpdC1QYXRoIC1QYXJlbnQgJGVudjpCQVRfRklMRQ0KJEluc3RhbGxEaXIgICA9ICRJbnN0YWxsZXJEaXINCmlmICgtbm90IChUZXN0LVBhdGggKEpvaW4tUGF0aCAkSW5zdGFsbERpciAiYWRiX21vbml0b3IucHMxIikpKSB7DQogICAgJGZhbGxiYWNrID0gSm9pbi1QYXRoICRlbnY6TE9DQUxBUFBEQVRBICJBREJNb25pdG9yIg0KICAgIGlmIChUZXN0LVBhdGggJGZhbGxiYWNrKSB7ICRJbnN0YWxsRGlyID0gJGZhbGxiYWNrIH0NCn0NCg0KIyBNb3ZlIHdvcmtpbmcgZGlyZWN0b3J5IG91dCBvZiAkSW5zdGFsbERpciBzbyBXaW5kb3dzIGRvZXMgbm90IGxvY2sgdGhlIGZvbGRlciBkdXJpbmcgcm1kaXINCnRyeSB7IFNldC1Mb2NhdGlvbiAkZW52OlRFTVAgfSBjYXRjaCB7fQ0KDQojIERldGVjdCBsYW5ndWFnZSBmcm9tIGNvbmZpZyBvciBXaW5kb3dzIFVJDQokdWlMYW5nID0gW1N5c3RlbS5HbG9iYWxpemF0aW9uLkN1bHR1cmVJbmZvXTo6Q3VycmVudFVJQ3VsdHVyZS5Ud29MZXR0ZXJJU09MYW5ndWFnZU5hbWUuVG9VcHBlcigpDQokTGFuZyA9IGlmICgkdWlMYW5nIC1lcSAiUEwiKSB7ICJQTCIgfSBlbHNlIHsgIkVOIiB9DQokY2ZnRmlsZSA9IEpvaW4tUGF0aCAkSW5zdGFsbERpciAiYWRiX21vbml0b3JfY29uZmlnLnR4dCINCmlmIChUZXN0LVBhdGggJGNmZ0ZpbGUpIHsNCiAgICB0cnkgew0KICAgICAgICBmb3JlYWNoICgkbG4gaW4gKEdldC1Db250ZW50ICRjZmdGaWxlIC1FbmNvZGluZyBVVEY4IC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlKSkgew0KICAgICAgICAgICAgaWYgKCRsbiAtbWF0Y2ggJ15ccypMYW5ndWFnZVxzKj1ccyooUEx8RU4pXHMqJCcpIHsgJExhbmcgPSAkbWF0Y2hlc1sxXS5Ub1VwcGVyKCkgfQ0KICAgICAgICB9DQogICAgfSBjYXRjaCB7fQ0KfQ0KDQokVCA9IGlmICgkTGFuZyAtZXEgIlBMIikgew0KICAgIEB7DQogICAgICAgIFRpdGxlICAgICAgID0gIkRlaW5zdGFsYXRvciBBREIgTW9uaXRvciB2Mi42Ig0KICAgICAgICBDb25maXJtICAgICA9ICJDenkgbmEgcGV3bm8gY2hjZXN6IG9kaW5zdGFsb3dhxIcgQURCIE1vbml0b3IgeiBmb2xkZXJ1OmByYG4kSW5zdGFsbERpcmByYG5gcmBuWm9zdGFuxIUgdXN1bmnEmXRlIHNrcsOzdHkgKE1lbnUgU3RhcnQsIFB1bHBpdCwgQXV0b3N0YXJ0KSBvcmF6IHdwaXMgdyBwcm9ncmFtYWNoIFdpbmRvd3MuIg0KICAgICAgICBLZWVwQ2ZnICAgICA9ICJDenkgdXN1bsSFxIcgdGFrxbxlIHphcGlzYW5lIHVzdGF3aWVuaWEgKGFkYl9tb25pdG9yX2NvbmZpZy50eHQsIGFkYl9wYXRoLnR4dCwga29tZW5keSBTaGl6dWt1L1BvcnRlcik/YHJgbmByYG5UQUsgPSB1c3XFhCB3c3p5c3RrbyBjYcWCa293aWNpZWByYG5OSUUgPSB6YWNob3dhaiBwbGlrIGtvbmZpZ3VyYWNqaSBuYSBwcnp5c3rFgm/Fm8SHIg0KICAgICAgICBEb25lICAgICAgICA9ICJBREIgTW9uaXRvciB6b3N0YcWCIHBvbXnFm2xuaWUgb2RpbnN0YWxvd2FueS4iDQogICAgfQ0KfSBlbHNlIHsNCiAgICBAew0KICAgICAgICBUaXRsZSAgICAgICA9ICJBREIgTW9uaXRvciB2Mi42IFVuaW5zdGFsbGVyIg0KICAgICAgICBDb25maXJtICAgICA9ICJBcmUgeW91IHN1cmUgeW91IHdhbnQgdG8gdW5pbnN0YWxsIEFEQiBNb25pdG9yIGZyb206YHJgbiRJbnN0YWxsRGlyYHJgbmByYG5UaGlzIHdpbGwgcmVtb3ZlIFN0YXJ0IE1lbnUsIERlc2t0b3AsIFN0YXJ0dXAgc2hvcnRjdXRzIGFuZCB0aGUgV2luZG93cyBBcHBzIGVudHJ5LiINCiAgICAgICAgS2VlcENmZyAgICAgPSAiRG8geW91IGFsc28gd2FudCB0byBkZWxldGUgc2F2ZWQgc2V0dGluZ3MgKGFkYl9tb25pdG9yX2NvbmZpZy50eHQsIGFkYl9wYXRoLnR4dCwgU2hpenVrdS9Qb3J0ZXIgY29tbWFuZHMpP2ByYG5gcmBuWUVTID0gZGVsZXRlIGV2ZXJ5dGhpbmcgY29tcGxldGVseWByYG5OTyA9IGtlZXAgY29uZmlndXJhdGlvbiBmaWxlcyBmb3IgZnV0dXJlIHVzZSINCiAgICAgICAgRG9uZSAgICAgICAgPSAiQURCIE1vbml0b3IgaGFzIGJlZW4gdW5pbnN0YWxsZWQgc3VjY2Vzc2Z1bGx5LiINCiAgICB9DQp9DQoNCiRhbnMgPSBbU3lzdGVtLldpbmRvd3MuRm9ybXMuTWVzc2FnZUJveF06OlNob3coJFQuQ29uZmlybSwgJFQuVGl0bGUsIFtTeXN0ZW0uV2luZG93cy5Gb3Jtcy5NZXNzYWdlQm94QnV0dG9uc106Olllc05vLCBbU3lzdGVtLldpbmRvd3MuRm9ybXMuTWVzc2FnZUJveEljb25dOjpRdWVzdGlvbikNCmlmICgkYW5zIC1uZSBbU3lzdGVtLldpbmRvd3MuRm9ybXMuRGlhbG9nUmVzdWx0XTo6WWVzKSB7IGV4aXQgMCB9DQoNCiRkZWxDZmcgPSBbU3lzdGVtLldpbmRvd3MuRm9ybXMuTWVzc2FnZUJveF06OlNob3coJFQuS2VlcENmZywgJFQuVGl0bGUsIFtTeXN0ZW0uV2luZG93cy5Gb3Jtcy5NZXNzYWdlQm94QnV0dG9uc106Olllc05vLCBbU3lzdGVtLldpbmRvd3MuRm9ybXMuTWVzc2FnZUJveEljb25dOjpRdWVzdGlvbikNCiRyZW1vdmVBbGwgPSAoJGRlbENmZyAtZXEgW1N5c3RlbS5XaW5kb3dzLkZvcm1zLkRpYWxvZ1Jlc3VsdF06OlllcykNCg0KIyAxLiBTdG9wIHJ1bm5pbmcgQURCIE1vbml0b3IgcHJvY2Vzc2VzDQp0cnkgew0KICAgICRwcm9jcyA9IEdldC1DaW1JbnN0YW5jZSBXaW4zMl9Qcm9jZXNzIC1GaWx0ZXIgIk5hbWUgPSAncG93ZXJzaGVsbC5leGUnIE9SIE5hbWUgPSAncHdzaC5leGUnIiAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZQ0KICAgIGZvcmVhY2ggKCRwIGluICRwcm9jcykgew0KICAgICAgICBpZiAoJHAuUHJvY2Vzc0lkIC1uZSAkUElEIC1hbmQgJHAuQ29tbWFuZExpbmUgLW1hdGNoICdhZGJfbW9uaXRvci4qXC5wczEnKSB7DQogICAgICAgICAgICB0cnkgeyBTdG9wLVByb2Nlc3MgLUlkICRwLlByb2Nlc3NJZCAtRm9yY2UgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUgfSBjYXRjaCB7fQ0KICAgICAgICB9DQogICAgfQ0KfSBjYXRjaCB7fQ0KU3RhcnQtU2xlZXAgLU1pbGxpc2Vjb25kcyA0MDANCg0KIyAyLiBSZW1vdmUgc2hvcnRjdXRzDQokc2hvcnRjdXRzID0gQCgNCiAgICAoSm9pbi1QYXRoIChbRW52aXJvbm1lbnRdOjpHZXRGb2xkZXJQYXRoKCJEZXNrdG9wIikpICJBREIgTW9uaXRvci5sbmsiKSwNCiAgICAoSm9pbi1QYXRoIChbRW52aXJvbm1lbnRdOjpHZXRGb2xkZXJQYXRoKCJTdGFydHVwIikpICJBREIgTW9uaXRvci5sbmsiKQ0KKQ0KZm9yZWFjaCAoJHNjIGluICRzaG9ydGN1dHMpIHsNCiAgICBpZiAoVGVzdC1QYXRoICRzYykgeyBSZW1vdmUtSXRlbSAkc2MgLUZvcmNlIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlIH0NCn0NCiRzdGFydE1lbnVEaXIgPSBKb2luLVBhdGggKFtFbnZpcm9ubWVudF06OkdldEZvbGRlclBhdGgoIlByb2dyYW1zIikpICJBREIgTW9uaXRvciINCmlmIChUZXN0LVBhdGggJHN0YXJ0TWVudURpcikgew0KICAgIFJlbW92ZS1JdGVtICRzdGFydE1lbnVEaXIgLVJlY3Vyc2UgLUZvcmNlIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlDQp9DQoNCiMgMy4gUmVtb3ZlIEhLQ1UgVW5pbnN0YWxsIHJlZ2lzdHJ5IGVudHJ5DQokcmVnUGF0aCA9ICJIS0NVOlxTb2Z0d2FyZVxNaWNyb3NvZnRcV2luZG93c1xDdXJyZW50VmVyc2lvblxVbmluc3RhbGxcQURCTW9uaXRvciINCmlmIChUZXN0LVBhdGggJHJlZ1BhdGgpIHsNCiAgICBSZW1vdmUtSXRlbSAkcmVnUGF0aCAtUmVjdXJzZSAtRm9yY2UgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUNCn0NCg0KIyA0LiBSZW1vdmUgYXBwbGljYXRpb24gZmlsZXMgKGtlZXAgc2VsZi1kZWxldGlvbiB1bnRpbCBhZnRlciBNZXNzYWdlQm94IGNsb3NlcykNCiRkZWxheWVkQ21kID0gJG51bGwNCmlmIChUZXN0LVBhdGggJEluc3RhbGxEaXIpIHsNCiAgICBpZiAoJHJlbW92ZUFsbCkgew0KICAgICAgICAkZGVsYXllZENtZCA9ICIvYyBwaW5nIC1uIDIgMTI3LjAuMC4xID5udWwgJiBybWRpciAvcyAvcSBgIiRJbnN0YWxsRGlyYCIiDQogICAgfSBlbHNlIHsNCiAgICAgICAgZm9yZWFjaCAoJGl0ZW0gaW4gQCgiYWRiX21vbml0b3IucHMxIiwgImljb25zIiwgInBsYXRmb3JtLXRvb2xzIiwgIklOU1RSVUtDSkEudHh0IiwgIlJFQURNRV9FTi50eHQiLCAiU3RhcnRfQURCX01vbml0b3IuYmF0IikpIHsNCiAgICAgICAgICAgICRwID0gSm9pbi1QYXRoICRJbnN0YWxsRGlyICRpdGVtDQogICAgICAgICAgICBpZiAoVGVzdC1QYXRoICRwKSB7IFJlbW92ZS1JdGVtICRwIC1SZWN1cnNlIC1Gb3JjZSAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZSB9DQogICAgICAgIH0NCiAgICAgICAgJHNlbGZVbmluc3QgPSBKb2luLVBhdGggJEluc3RhbGxEaXIgIlVuaW5zdGFsbF9BREJfTW9uaXRvci5iYXQiDQogICAgICAgIGlmIChUZXN0LVBhdGggJHNlbGZVbmluc3QpIHsNCiAgICAgICAgICAgICRkZWxheWVkQ21kID0gIi9jIHBpbmcgLW4gMiAxMjcuMC4wLjEgPm51bCAmIGRlbCAvZiAvcSBgIiRzZWxmVW5pbnN0YCIiDQogICAgICAgIH0NCiAgICB9DQp9DQoNCltTeXN0ZW0uV2luZG93cy5Gb3Jtcy5NZXNzYWdlQm94XTo6U2hvdygkVC5Eb25lLCAkVC5UaXRsZSwgW1N5c3RlbS5XaW5kb3dzLkZvcm1zLk1lc3NhZ2VCb3hCdXR0b25zXTo6T0ssIFtTeXN0ZW0uV2luZG93cy5Gb3Jtcy5NZXNzYWdlQm94SWNvbl06OkluZm9ybWF0aW9uKSB8IE91dC1OdWxsDQoNCiMgU2NoZWR1bGUgZGVsYXllZCBjbGVhbnVwIEFGVEVSIHVzZXIgY2xvc2VzIE1lc3NhZ2VCb3ggc28gbm8gaGFuZGxlIGxvY2tzICRJbnN0YWxsRGlyDQppZiAoJGRlbGF5ZWRDbWQpIHsNCiAgICBTdGFydC1Qcm9jZXNzICJjbWQuZXhlIiAtV29ya2luZ0RpcmVjdG9yeSAkZW52OlRFTVAgLUFyZ3VtZW50TGlzdCAkZGVsYXllZENtZCAtV2luZG93U3R5bGUgSGlkZGVuDQp9DQo="
+$ShortcutIcoBase64   = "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"
+
+$uiLang = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName.ToUpper()
+$script:Lang = if ($uiLang -eq "PL") { "PL" } else { "EN" }
+
+$script:S = @{
+    PL = @{
+        Title              = "Instalator ADB Monitor v2.6"
+        Header             = "ADB Monitor v2.6 — Kreator instalacji"
+        SubHeader          = "Monitor ADB (USB / Wi-Fi), bateria, logcat, Menedżer aplikacji, Shizuku i Porter"
+        LblLang            = "Język / Language:"
+        ChkPortable        = "Tryb przenośny / Portable (np. na pendrive — bez zmian w Windows)"
+        LblDirStd          = "Folder instalacji (nie wymaga uprawnień administratora):"
+        LblDirPort         = "Folder wersji przenośnej (np. E:\ADB_Monitor_Portable na pendrive):"
+        BtnBrowse          = "Przeglądaj..."
+        LblAdb             = "Plik adb.exe (Android Platform-Tools):"
+        AdbNotFound        = "(nie wykryto — zaznacz pobieranie poniżej lub wskaż ręcznie)"
+        ChkDownloadAdb     = "Pobierz oficjalne Android Platform-Tools (adb.exe) z Google (~15 MB)"
+        LblOptions         = "Opcje instalacji:"
+        ChkStartMenu       = "Utwórz skrót w Menu Start (+ Deinstalator)"
+        ChkDesktop         = "Utwórz skrót na Pulpicie"
+        ChkAutostart       = "Uruchamiaj automatycznie ze startem Windows"
+        ChkLaunch          = "Uruchom ADB Monitor od razu po zakończeniu"
+        BtnInstallStd      = "Zainstaluj"
+        BtnInstallPort     = "Utwórz Portable"
+        BtnCancel          = "Anuluj"
+        StatusReady        = "Gotowy do instalacji."
+        StatusReadyPort    = "Tryb przenośny — wszystkie pliki i ustawienia trafią do jednego folderu."
+        StatusStopOld      = "Zatrzymywanie działającej kopii ADB Monitor..."
+        StatusCopy         = "Kopiowanie plików skryptu, instrukcji i ikon..."
+        StatusCopyAdbPort  = "Kopiowanie plików ADB do folderu przenośnego (platform-tools)..."
+        StatusDlAdb        = "Pobieranie Android Platform-Tools z Google (proszę czekać)..."
+        StatusExtractAdb   = "Rozpakowywanie Android Platform-Tools..."
+        StatusShortcuts    = "Tworzenie skrótów i rejestracja w Windows..."
+        StatusPortableDone = "Tworzenie pliku startowego Start_ADB_Monitor.bat..."
+        StatusDone         = "Gotowe!"
+        SelectScriptMsg    = "Nie znaleziono pliku adb_monitor.ps1 ani adb_monitor_v2.6.ps1 obok instalatora.`r`nWskaż pobrany plik skryptu .ps1 w następnym oknie."
+        SelectScriptTit    = "Wskaż plik skryptu ADB Monitor (.ps1)"
+        SelectAdbTit       = "Wskaż plik adb.exe"
+        DlError            = "Nie udało się pobrać Platform-Tools z Google: {0}`r`n`r`nInstalacja będzie kontynuowana — przy pierwszym uruchomieniu ADB Monitor poprosi o wskazanie adb.exe."
+        SuccessMsgStd      = "ADB Monitor v2.6 został pomyślnie zainstalowany w:`r`n{0}`r`n`r`nIkona programu pojawi się w zasobniku systemowym (prawy dolny róg paska zadań)."
+        SuccessMsgPort     = "Wersja przenośna (Portable) ADB Monitor v2.6 została utworzona w:`r`n{0}`r`n`r`n• Aby uruchomić program na dowolnym komputerze Windows (niezależnie od litery dysku pendrive'a), kliknij: Start_ADB_Monitor.bat`r`n• Wszystkie ustawienia (adb_monitor_config.txt) oraz ADB (platform-tools) zapisują się wewnątrz tego folderu.`r`n• System Windows nie został zmodyfikowany (brak skrótów i wpisów rejestru)."
+        ErrMsg             = "Wystąpił błąd podczas instalacji:`r`n{0}"
+        UninstallLabel     = "Odinstaluj ADB Monitor"
+    }
+    EN = @{
+        Title              = "ADB Monitor v2.6 Setup"
+        Header             = "ADB Monitor v2.6 — Installation Wizard"
+        SubHeader          = "ADB monitor (USB / Wi-Fi), battery, logcat, App Manager, Shizuku & Porter"
+        LblLang            = "Language / Język:"
+        ChkPortable        = "Portable mode (e.g., USB flash drive — no Windows registry/shortcuts)"
+        LblDirStd          = "Installation folder (no administrator rights required):"
+        LblDirPort         = "Portable folder (e.g., E:\ADB_Monitor_Portable on a USB flash drive):"
+        BtnBrowse          = "Browse..."
+        LblAdb             = "adb.exe location (Android Platform-Tools):"
+        AdbNotFound        = "(not detected — check auto-download below or browse manually)"
+        ChkDownloadAdb     = "Download official Android Platform-Tools (adb.exe) from Google (~15 MB)"
+        LblOptions         = "Installation options:"
+        ChkStartMenu       = "Create Start Menu shortcut (+ Uninstaller)"
+        ChkDesktop         = "Create Desktop shortcut"
+        ChkAutostart       = "Start automatically with Windows"
+        ChkLaunch          = "Launch ADB Monitor right after completion"
+        BtnInstallStd      = "Install"
+        BtnInstallPort     = "Create Portable"
+        BtnCancel          = "Cancel"
+        StatusReady        = "Ready to install."
+        StatusReadyPort    = "Portable mode — all files, ADB tools, and settings stay inside one folder."
+        StatusStopOld      = "Stopping running ADB Monitor instance..."
+        StatusCopy         = "Copying script files, manuals, and icons..."
+        StatusCopyAdbPort  = "Copying ADB tools into portable folder (platform-tools)..."
+        StatusDlAdb        = "Downloading Android Platform-Tools from Google (please wait)..."
+        StatusExtractAdb   = "Extracting Android Platform-Tools..."
+        StatusShortcuts    = "Creating shortcuts and registering app..."
+        StatusPortableDone = "Creating Start_ADB_Monitor.bat launcher..."
+        StatusDone         = "Done!"
+        SelectScriptMsg    = "Could not find adb_monitor.ps1 or adb_monitor_v2.6.ps1 next to the installer.`r`nPlease select the downloaded .ps1 script file in the next dialog."
+        SelectScriptTit    = "Select ADB Monitor script (.ps1)"
+        SelectAdbTit       = "Select adb.exe"
+        DlError            = "Failed to download Platform-Tools from Google: {0}`r`n`r`nInstallation will continue — ADB Monitor will prompt you to locate adb.exe on first run."
+        SuccessMsgStd      = "ADB Monitor v2.6 has been installed successfully to:`r`n{0}`r`n`r`nThe app icon will appear in the Windows system tray (bottom-right taskbar)."
+        SuccessMsgPort     = "Portable ADB Monitor v2.6 has been created in:`r`n{0}`r`n`r`n• To launch on any Windows PC (regardless of USB drive letter), double-click: Start_ADB_Monitor.bat`r`n• All settings (adb_monitor_config.txt) and ADB (platform-tools) are stored inside this folder.`r`n• No Windows shortcuts or registry entries were modified."
+        ErrMsg             = "An error occurred during installation:`r`n{0}"
+        UninstallLabel     = "Uninstall ADB Monitor"
+    }
+}
+
+function L([string]$k, [object[]]$a = @()) {
+    $v = $script:S[$script:Lang][$k]
+    if ($a -and $a.Count -gt 0) { return [string]::Format($v, $a) }
+    return $v
+}
+
+function Detect-ExistingAdb([string]$installDir) {
+    $cmd = Get-Command adb -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $cands = @(
+        (Join-Path $installDir "adb.exe"),
+        (Join-Path $installDir "platform-tools\adb.exe"),
+        (Join-Path $InstallerDir "adb.exe"),
+        (Join-Path $InstallerDir "platform-tools\adb.exe"),
+        "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe",
+        "C:\platform-tools\adb.exe",
+        "C:\adb\adb.exe",
+        "${env:ProgramFiles(x86)}\Minimal ADB and Fastboot\adb.exe",
+        "$env:ProgramFiles\Minimal ADB and Fastboot\adb.exe",
+        "$env:USERPROFILE\Downloads\platform-tools\adb.exe",
+        "$env:USERPROFILE\Desktop\platform-tools\adb.exe"
+    )
+    foreach ($p in $cands) {
+        if ($p -and (Test-Path $p)) { return $p }
+    }
+    return ""
+}
+
+function Get-SuggestedPortableDir {
+    try {
+        $usb = Get-CimInstance Win32_LogicalDisk -Filter "DriveType = 2" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($usb -and $usb.DeviceID) {
+            return (Join-Path ($usb.DeviceID + "\") "ADB_Monitor_Portable")
+        }
+    } catch {}
+    return (Join-Path ([Environment]::GetFolderPath("Desktop")) "ADB_Monitor_Portable")
+}
+
+function Find-SourceScript {
+    foreach ($name in @("adb_monitor.ps1", "adb_monitor_v2.6.ps1")) {
+        $p = Join-Path $InstallerDir $name
+        if (Test-Path $p) { return $p }
+    }
+    $found = Get-ChildItem -Path $InstallerDir -Filter "adb_monitor*.ps1" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($found) { return $found.FullName }
+    return $null
+}
+
+# --- Build WinForms GUI ---
+$form = New-Object System.Windows.Forms.Form
+$form.Size = New-Object System.Drawing.Size(590, 520)
+$form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+$form.MaximizeBox = $false
+$form.MinimizeBox = $false
+$form.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+
+try {
+    $icoBytes = [Convert]::FromBase64String($ShortcutIcoBase64)
+    $icoMs = New-Object System.IO.MemoryStream(,$icoBytes)
+    $form.Icon = New-Object System.Drawing.Icon($icoMs)
+} catch {}
+
+# Header panel
+$pnlHeader = New-Object System.Windows.Forms.Panel
+$pnlHeader.Location = New-Object System.Drawing.Point(0, 0)
+$pnlHeader.Size = New-Object System.Drawing.Size(590, 68)
+$pnlHeader.BackColor = [System.Drawing.Color]::FromArgb(24, 92, 46)
+$form.Controls.Add($pnlHeader)
+
+$lblHeader = New-Object System.Windows.Forms.Label
+$lblHeader.Location = New-Object System.Drawing.Point(18, 12)
+$lblHeader.Size = New-Object System.Drawing.Size(540, 26)
+$lblHeader.Font = New-Object System.Drawing.Font("Segoe UI", 13, [System.Drawing.FontStyle]::Bold)
+$lblHeader.ForeColor = [System.Drawing.Color]::White
+$pnlHeader.Controls.Add($lblHeader)
+
+$lblSubHeader = New-Object System.Windows.Forms.Label
+$lblSubHeader.Location = New-Object System.Drawing.Point(19, 40)
+$lblSubHeader.Size = New-Object System.Drawing.Size(540, 20)
+$lblSubHeader.ForeColor = [System.Drawing.Color]::FromArgb(215, 240, 220)
+$pnlHeader.Controls.Add($lblSubHeader)
+
+# Language selector
+$lblLang = New-Object System.Windows.Forms.Label
+$lblLang.Location = New-Object System.Drawing.Point(20, 82)
+$lblLang.Size = New-Object System.Drawing.Size(130, 22)
+$form.Controls.Add($lblLang)
+
+$cmbLang = New-Object System.Windows.Forms.ComboBox
+$cmbLang.Location = New-Object System.Drawing.Point(155, 79)
+$cmbLang.Size = New-Object System.Drawing.Size(160, 24)
+$cmbLang.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+$cmbLang.Items.AddRange(@("Polski (PL)", "English (EN)"))
+$cmbLang.SelectedIndex = if ($script:Lang -eq "PL") { 0 } else { 1 }
+$form.Controls.Add($cmbLang)
+
+# Portable mode toggle
+$chkPortable = New-Object System.Windows.Forms.CheckBox
+$chkPortable.Location = New-Object System.Drawing.Point(20, 112)
+$chkPortable.Size = New-Object System.Drawing.Size(538, 22)
+$chkPortable.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$chkPortable.ForeColor = [System.Drawing.Color]::FromArgb(24, 92, 46)
+$chkPortable.Checked = $false
+$form.Controls.Add($chkPortable)
+
+# Install folder
+$lblDir = New-Object System.Windows.Forms.Label
+$lblDir.Location = New-Object System.Drawing.Point(20, 142)
+$lblDir.Size = New-Object System.Drawing.Size(535, 20)
+$form.Controls.Add($lblDir)
+
+$defaultInstallDir  = Join-Path $env:LOCALAPPDATA "ADBMonitor"
+$defaultPortableDir = Get-SuggestedPortableDir
+$tbDir = New-Object System.Windows.Forms.TextBox
+$tbDir.Location = New-Object System.Drawing.Point(20, 164)
+$tbDir.Size = New-Object System.Drawing.Size(442, 24)
+$tbDir.Text = $defaultInstallDir
+$form.Controls.Add($tbDir)
+
+$btnBrowseDir = New-Object System.Windows.Forms.Button
+$btnBrowseDir.Location = New-Object System.Drawing.Point(470, 163)
+$btnBrowseDir.Size = New-Object System.Drawing.Size(86, 26)
+$form.Controls.Add($btnBrowseDir)
+
+# ADB path
+$lblAdb = New-Object System.Windows.Forms.Label
+$lblAdb.Location = New-Object System.Drawing.Point(20, 198)
+$lblAdb.Size = New-Object System.Drawing.Size(535, 20)
+$form.Controls.Add($lblAdb)
+
+$detectedAdb = Detect-ExistingAdb $defaultInstallDir
+$tbAdb = New-Object System.Windows.Forms.TextBox
+$tbAdb.Location = New-Object System.Drawing.Point(20, 220)
+$tbAdb.Size = New-Object System.Drawing.Size(442, 24)
+$tbAdb.Text = $detectedAdb
+$form.Controls.Add($tbAdb)
+
+$btnBrowseAdb = New-Object System.Windows.Forms.Button
+$btnBrowseAdb.Location = New-Object System.Drawing.Point(470, 219)
+$btnBrowseAdb.Size = New-Object System.Drawing.Size(86, 26)
+$form.Controls.Add($btnBrowseAdb)
+
+$chkDlAdb = New-Object System.Windows.Forms.CheckBox
+$chkDlAdb.Location = New-Object System.Drawing.Point(20, 250)
+$chkDlAdb.Size = New-Object System.Drawing.Size(535, 22)
+$chkDlAdb.Checked = (-not [bool]$detectedAdb)
+$form.Controls.Add($chkDlAdb)
+
+# Options
+$lblOptions = New-Object System.Windows.Forms.Label
+$lblOptions.Location = New-Object System.Drawing.Point(20, 282)
+$lblOptions.Size = New-Object System.Drawing.Size(535, 20)
+$lblOptions.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$form.Controls.Add($lblOptions)
+
+$chkStartMenu = New-Object System.Windows.Forms.CheckBox
+$chkStartMenu.Location = New-Object System.Drawing.Point(24, 306)
+$chkStartMenu.Size = New-Object System.Drawing.Size(530, 22)
+$chkStartMenu.Checked = $true
+$form.Controls.Add($chkStartMenu)
+
+$chkDesktop = New-Object System.Windows.Forms.CheckBox
+$chkDesktop.Location = New-Object System.Drawing.Point(24, 330)
+$chkDesktop.Size = New-Object System.Drawing.Size(530, 22)
+$chkDesktop.Checked = $true
+$form.Controls.Add($chkDesktop)
+
+$chkAutostart = New-Object System.Windows.Forms.CheckBox
+$chkAutostart.Location = New-Object System.Drawing.Point(24, 354)
+$chkAutostart.Size = New-Object System.Drawing.Size(530, 22)
+$chkAutostart.Checked = $true
+$form.Controls.Add($chkAutostart)
+
+$chkLaunch = New-Object System.Windows.Forms.CheckBox
+$chkLaunch.Location = New-Object System.Drawing.Point(24, 378)
+$chkLaunch.Size = New-Object System.Drawing.Size(530, 22)
+$chkLaunch.Checked = $true
+$form.Controls.Add($chkLaunch)
+
+# Progress & status
+$lblStatus = New-Object System.Windows.Forms.Label
+$lblStatus.Location = New-Object System.Drawing.Point(20, 412)
+$lblStatus.Size = New-Object System.Drawing.Size(538, 20)
+$lblStatus.ForeColor = [System.Drawing.Color]::DimGray
+$form.Controls.Add($lblStatus)
+
+$progress = New-Object System.Windows.Forms.ProgressBar
+$progress.Location = New-Object System.Drawing.Point(20, 436)
+$progress.Size = New-Object System.Drawing.Size(320, 22)
+$progress.Minimum = 0
+$progress.Maximum = 100
+$form.Controls.Add($progress)
+
+$btnInstall = New-Object System.Windows.Forms.Button
+$btnInstall.Location = New-Object System.Drawing.Point(348, 433)
+$btnInstall.Size = New-Object System.Drawing.Size(118, 28)
+$form.Controls.Add($btnInstall)
+
+$btnCancel = New-Object System.Windows.Forms.Button
+$btnCancel.Location = New-Object System.Drawing.Point(472, 433)
+$btnCancel.Size = New-Object System.Drawing.Size(84, 28)
+$form.Controls.Add($btnCancel)
+
+$script:SavedOptStartMenu = $true
+$script:SavedOptDesktop   = $true
+$script:SavedOptAutostart = $true
+
+function Apply-InstallerLang {
+    $isPort = $chkPortable.Checked
+    $form.Text            = L "Title"
+    $lblHeader.Text       = L "Header"
+    $lblSubHeader.Text    = L "SubHeader"
+    $lblLang.Text         = L "LblLang"
+    $chkPortable.Text     = L "ChkPortable"
+    $lblDir.Text          = if ($isPort) { L "LblDirPort" } else { L "LblDirStd" }
+    $btnBrowseDir.Text    = L "BtnBrowse"
+    $lblAdb.Text          = L "LblAdb"
+    $btnBrowseAdb.Text    = L "BtnBrowse"
+    $chkDlAdb.Text        = L "ChkDownloadAdb"
+    $lblOptions.Text      = L "LblOptions"
+    $chkStartMenu.Text    = L "ChkStartMenu"
+    $chkDesktop.Text      = L "ChkDesktop"
+    $chkAutostart.Text    = L "ChkAutostart"
+    $chkLaunch.Text       = L "ChkLaunch"
+    $btnInstall.Text      = if ($isPort) { L "BtnInstallPort" } else { L "BtnInstallStd" }
+    $btnCancel.Text       = L "BtnCancel"
+    $lblStatus.Text       = if ($isPort) { L "StatusReadyPort" } else { L "StatusReady" }
+    if (-not $tbAdb.Text.Trim() -or $tbAdb.Text -eq $script:S["PL"]["AdbNotFound"] -or $tbAdb.Text -eq $script:S["EN"]["AdbNotFound"]) {
+        $tbAdb.Text = L "AdbNotFound"
+    }
+}
+
+Apply-InstallerLang
+
+$cmbLang.Add_SelectedIndexChanged({
+    $script:Lang = if ($cmbLang.SelectedIndex -eq 0) { "PL" } else { "EN" }
+    Apply-InstallerLang
+})
+
+$chkPortable.Add_CheckedChanged({
+    $isPort = $chkPortable.Checked
+    if ($isPort) {
+        $script:SavedOptStartMenu = $chkStartMenu.Checked
+        $script:SavedOptDesktop   = $chkDesktop.Checked
+        $script:SavedOptAutostart = $chkAutostart.Checked
+        $chkStartMenu.Checked = $false; $chkStartMenu.Enabled = $false
+        $chkDesktop.Checked   = $false; $chkDesktop.Enabled   = $false
+        $chkAutostart.Checked = $false; $chkAutostart.Enabled = $false
+        if ($tbDir.Text.Trim() -eq $defaultInstallDir) {
+            $tbDir.Text = $defaultPortableDir
+        }
+    } else {
+        $chkStartMenu.Enabled = $true; $chkStartMenu.Checked = $script:SavedOptStartMenu
+        $chkDesktop.Enabled   = $true; $chkDesktop.Checked   = $script:SavedOptDesktop
+        $chkAutostart.Enabled = $true; $chkAutostart.Checked = $script:SavedOptAutostart
+        if ($tbDir.Text.Trim() -eq $defaultPortableDir) {
+            $tbDir.Text = $defaultInstallDir
+        }
+    }
+    Apply-InstallerLang
+})
+
+$btnBrowseDir.Add_Click({
+    $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
+    if (Test-Path $tbDir.Text) { $fbd.SelectedPath = $tbDir.Text }
+    if ($fbd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        $chosen = $fbd.SelectedPath
+        # If user picked a drive root (e.g. E:\) in portable mode, append subfolder automatically
+        if ($chkPortable.Checked -and $chosen -match '^[A-Za-z]:\\?$') {
+            $chosen = Join-Path ($chosen.TrimEnd('\') + '\') "ADB_Monitor_Portable"
+        }
+        $tbDir.Text = $chosen
+    }
+})
+
+$btnBrowseAdb.Add_Click({
+    $ofd = New-Object System.Windows.Forms.OpenFileDialog
+    $ofd.Title = L "SelectAdbTit"
+    $ofd.Filter = "ADB (adb.exe)|adb.exe|All files (*.*)|*.*"
+    if ($ofd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        $tbAdb.Text = $ofd.FileName
+        $chkDlAdb.Checked = $false
+    }
+})
+
+$btnCancel.Add_Click({ $form.Close() })
+
+function Set-Step([string]$msg, [int]$pct) {
+    $lblStatus.Text = $msg
+    $progress.Value = [Math]::Min(100, [Math]::Max(0, $pct))
+    [System.Windows.Forms.Application]::DoEvents()
+}
+
+function New-Lnk([string]$lnkPath, [string]$target, [string]$argsStr, [string]$workDir, [string]$iconPath, [string]$desc) {
+    $wsh = New-Object -ComObject WScript.Shell
+    $sc = $wsh.CreateShortcut($lnkPath)
+    $sc.TargetPath = $target
+    $sc.Arguments = $argsStr
+    $sc.WorkingDirectory = $workDir
+    $sc.WindowStyle = 7
+    $sc.Description = $desc
+    if ($iconPath -and (Test-Path $iconPath)) { $sc.IconLocation = $iconPath }
+    $sc.Save()
+}
+
+$btnInstall.Add_Click({
+    $installDir = $tbDir.Text.Trim()
+    if (-not $installDir) { return }
+    $isPortable = $chkPortable.Checked
+
+    $srcScript = Find-SourceScript
+    if (-not $srcScript) {
+        [System.Windows.Forms.MessageBox]::Show((L "SelectScriptMsg"), (L "Title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.Title = L "SelectScriptTit"
+        $ofd.Filter = "PowerShell Script (*.ps1)|*.ps1"
+        if ($ofd.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $srcScript = $ofd.FileName
+    }
+
+    $btnInstall.Enabled  = $false
+    $btnCancel.Enabled   = $false
+    $cmbLang.Enabled     = $false
+    $chkPortable.Enabled = $false
+
+    try {
+        # 1. Stop running ADB Monitor if active (for standard install or if overwriting active portable)
+        Set-Step (L "StatusStopOld") 15
+        try {
+            $procs = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" -ErrorAction SilentlyContinue
+            foreach ($p in $procs) {
+                if ($p.ProcessId -ne $PID -and $p.CommandLine -match 'adb_monitor.*\.ps1') {
+                    if (-not $isPortable -or $p.CommandLine -like "*$installDir*") {
+                        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+                    }
+                }
+            }
+        } catch {}
+        Start-Sleep -Milliseconds 400
+
+        # 2. Copy script, icons, and manuals
+        Set-Step (L "StatusCopy") 32
+        if (-not (Test-Path $installDir)) {
+            New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+        }
+        $targetScript = Join-Path $installDir "adb_monitor.ps1"
+        if ([System.IO.Path]::GetFullPath($srcScript) -ne [System.IO.Path]::GetFullPath($targetScript)) {
+            Copy-Item -Path $srcScript -Destination $targetScript -Force
+        }
+
+        $iconsDir = Join-Path $installDir "icons"
+        if (-not (Test-Path $iconsDir)) { New-Item -ItemType Directory -Path $iconsDir -Force | Out-Null }
+        foreach ($srcIconDir in @((Join-Path $InstallerDir "icons"), $InstallerDir)) {
+            if (Test-Path $srcIconDir) {
+                foreach ($icoName in @("usb-connected-256.ico", "usb-disconnected-256_2.ico", "usb-disconnected-256.ico", "connected-error.ico")) {
+                    $sp = Join-Path $srcIconDir $icoName
+                    $dp = Join-Path $iconsDir $icoName
+                    if ((Test-Path $sp) -and ([System.IO.Path]::GetFullPath($sp) -ne [System.IO.Path]::GetFullPath($dp))) {
+                        Copy-Item -Path $sp -Destination $dp -Force
+                    }
+                }
+            }
+        }
+        $shortcutIcoPath = Join-Path $iconsDir "usb-connected-256.ico"
+        if (-not (Test-Path $shortcutIcoPath)) {
+            [System.IO.File]::WriteAllBytes($shortcutIcoPath, [Convert]::FromBase64String($ShortcutIcoBase64))
+        }
+
+        foreach ($docName in @("INSTRUKCJA.txt", "README_EN.txt")) {
+            $sp = Join-Path $InstallerDir $docName
+            $dp = Join-Path $installDir $docName
+            if ((Test-Path $sp) -and ([System.IO.Path]::GetFullPath($sp) -ne [System.IO.Path]::GetFullPath($dp))) {
+                Copy-Item -Path $sp -Destination $dp -Force
+            }
+        }
+
+        # Preserve existing config & update Language
+        $cfgFile = Join-Path $installDir "adb_monitor_config.txt"
+        $cfgMap = [ordered]@{}
+        if (Test-Path $cfgFile) {
+            foreach ($ln in (Get-Content $cfgFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                if ($ln -match '^\s*([^=]+)=(.*)$') { $cfgMap[$matches[1].Trim()] = $matches[2].Trim() }
+            }
+        }
+        $cfgMap["Language"] = $script:Lang
+        $cfgLines = foreach ($k in $cfgMap.Keys) { "$k=$($cfgMap[$k])" }
+        Set-Content -Path $cfgFile -Value $cfgLines -Force -Encoding UTF8
+
+        # 3. ADB setup (download from Google or use/bundle existing adb.exe)
+        $finalAdb = ""
+        $enteredAdb = $tbAdb.Text.Trim()
+        if ($enteredAdb -and (Test-Path $enteredAdb)) {
+            $finalAdb = $enteredAdb
+        }
+
+        if ($chkDlAdb.Checked) {
+            Set-Step (L "StatusDlAdb") 55
+            $zipTmp = Join-Path $env:TEMP "adb_monitor_platform_tools.zip"
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                $wc = New-Object System.Net.WebClient
+                $wc.DownloadFile("https://dl.google.com/android/repository/platform-tools-latest-windows.zip", $zipTmp)
+                $wc.Dispose()
+
+                Set-Step (L "StatusExtractAdb") 75
+                $ptTarget = Join-Path $installDir "platform-tools"
+                if (Test-Path $ptTarget) { Remove-Item $ptTarget -Recurse -Force -ErrorAction SilentlyContinue }
+                Expand-Archive -Path $zipTmp -DestinationPath $installDir -Force
+                Remove-Item $zipTmp -Force -ErrorAction SilentlyContinue
+
+                $dlAdb = Join-Path $ptTarget "adb.exe"
+                if (Test-Path $dlAdb) { $finalAdb = $dlAdb }
+            } catch {
+                [System.Windows.Forms.MessageBox]::Show((L "DlError" @($_.Exception.Message)), (L "Title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            }
+        } elseif ($isPortable -and $finalAdb) {
+            # Bundle existing adb.exe + required DLLs into portable folder so pendrive works on ANY PC!
+            Set-Step (L "StatusCopyAdbPort") 70
+            $srcAdbDir = Split-Path -Parent $finalAdb
+            $ptTarget  = Join-Path $installDir "platform-tools"
+            if (-not (Test-Path $ptTarget)) { New-Item -ItemType Directory -Path $ptTarget -Force | Out-Null }
+            foreach ($adbFile in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll", "libwinpthread-1.dll")) {
+                $sf = Join-Path $srcAdbDir $adbFile
+                $df = Join-Path $ptTarget $adbFile
+                if ((Test-Path $sf) -and ([System.IO.Path]::GetFullPath($sf) -ne [System.IO.Path]::GetFullPath($df))) {
+                    Copy-Item -Path $sf -Destination $df -Force
+                }
+            }
+            $bundledAdb = Join-Path $ptTarget "adb.exe"
+            if (Test-Path $bundledAdb) { $finalAdb = $bundledAdb }
+        }
+
+        if ($finalAdb) {
+            $fullInst = [System.IO.Path]::GetFullPath($installDir).TrimEnd('\') + '\'
+            $fullAdb  = [System.IO.Path]::GetFullPath($finalAdb)
+            if ($isPortable -and $fullAdb.StartsWith($fullInst, [System.StringComparison]::OrdinalIgnoreCase)) {
+                # Store relative path (e.g., platform-tools\adb.exe) so drive-letter changes never break portable mode
+                $relAdb = $fullAdb.Substring($fullInst.Length)
+                Set-Content -Path (Join-Path $installDir "adb_path.txt") -Value $relAdb -Force -Encoding UTF8
+            } else {
+                Set-Content -Path (Join-Path $installDir "adb_path.txt") -Value $finalAdb -Force -Encoding UTF8
+            }
+        }
+
+        $psExe  = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $psArgs = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$targetScript`""
+
+        if ($isPortable) {
+            # 4A. Portable mode: create Start_ADB_Monitor.bat launcher (no Windows shortcuts or registry)
+            Set-Step (L "StatusPortableDone") 90
+            $startBat = "@echo off`r`nsetlocal`r`nstart `"`" powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"%~dp0adb_monitor.ps1`"`r`nexit /b 0`r`n"
+            [System.IO.File]::WriteAllText((Join-Path $installDir "Start_ADB_Monitor.bat"), $startBat, (New-Object System.Text.UTF8Encoding($false)))
+        } else {
+            # 4B. Standard installation: Uninstaller, Start Menu, Desktop, Startup, HKCU Apps registration
+            Set-Step (L "StatusShortcuts") 88
+            $uninstBatPath = Join-Path $installDir "Uninstall_ADB_Monitor.bat"
+            [System.IO.File]::WriteAllBytes($uninstBatPath, [Convert]::FromBase64String($UninstallBatBase64))
+
+            if ($chkStartMenu.Checked) {
+                $smDir = Join-Path ([Environment]::GetFolderPath("Programs")) "ADB Monitor"
+                if (-not (Test-Path $smDir)) { New-Item -ItemType Directory -Path $smDir -Force | Out-Null }
+                New-Lnk (Join-Path $smDir "ADB Monitor.lnk") $psExe $psArgs $installDir $shortcutIcoPath "ADB Monitor v$AppVersion"
+                New-Lnk (Join-Path $smDir "$(L 'UninstallLabel').lnk") $uninstBatPath "" $installDir "$env:SystemRoot\System32\shell32.dll,131" (L "UninstallLabel")
+            }
+
+            if ($chkDesktop.Checked) {
+                $deskLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "ADB Monitor.lnk"
+                New-Lnk $deskLnk $psExe $psArgs $installDir $shortcutIcoPath "ADB Monitor v$AppVersion"
+            }
+
+            $startupLnk = Join-Path ([Environment]::GetFolderPath("Startup")) "ADB Monitor.lnk"
+            if ($chkAutostart.Checked) {
+                New-Lnk $startupLnk $psExe $psArgs $installDir $shortcutIcoPath "ADB Monitor v$AppVersion"
+            } elseif (Test-Path $startupLnk) {
+                Remove-Item $startupLnk -Force -ErrorAction SilentlyContinue
+            }
+
+            try {
+                $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ADBMonitor"
+                if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+                Set-ItemProperty -Path $regPath -Name "DisplayName"     -Value "ADB Monitor"
+                Set-ItemProperty -Path $regPath -Name "DisplayVersion"  -Value $AppVersion
+                Set-ItemProperty -Path $regPath -Name "DisplayIcon"     -Value $shortcutIcoPath
+                Set-ItemProperty -Path $regPath -Name "InstallLocation" -Value $installDir
+                Set-ItemProperty -Path $regPath -Name "UninstallString" -Value "`"$uninstBatPath`""
+                Set-ItemProperty -Path $regPath -Name "Publisher"       -Value "ADB Monitor (odyn1982)"
+                Set-ItemProperty -Path $regPath -Name "URLInfoAbout"    -Value "https://github.com/odyn1982/ADB-MONITOR"
+                Set-ItemProperty -Path $regPath -Name "NoModify"        -Value 1 -Type DWord
+                Set-ItemProperty -Path $regPath -Name "NoRepair"        -Value 1 -Type DWord
+            } catch {}
+        }
+
+        Set-Step (L "StatusDone") 100
+
+        if ($chkLaunch.Checked) {
+            Start-Process -FilePath $psExe -ArgumentList $psArgs -WorkingDirectory $installDir -WindowStyle Hidden
+        }
+
+        $doneText = if ($isPortable) { L "SuccessMsgPort" @($installDir) } else { L "SuccessMsgStd" @($installDir) }
+        [System.Windows.Forms.MessageBox]::Show($doneText, (L "Title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        $form.Close()
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show((L "ErrMsg" @($_.Exception.Message)), (L "Title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        $btnInstall.Enabled  = $true
+        $btnCancel.Enabled   = $true
+        $cmbLang.Enabled     = $true
+        $chkPortable.Enabled = $true
+    }
+})
+
+[void]$form.ShowDialog()
+$form.Dispose()

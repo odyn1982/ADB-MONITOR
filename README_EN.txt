@@ -1,0 +1,271 @@
+﻿====================================================================
+  ADB MONITOR v2.6 (PL / EN) - COMPLETE USER MANUAL (EN)
+====================================================================
+
+1. WHAT IS ADB MONITOR?
+--------------------------------------------------------------------
+ADB Monitor is a lightweight, bilingual (EN / PL) Windows system tray
+utility for Android power users, custom ROM testers, and developers.
+
+It runs on Windows 10 and Windows 11 using built-in Windows PowerShell
+5.1 (no extra runtimes, no administrator privileges required) and
+supports Samsung, LG, Google Pixel, Xiaomi, Motorola, Huawei, Honor,
+OnePlus, OPPO, Realme, Sony, Nokia, ASUS, Nothing, and other Android
+smartphones.
+
+It automatically distinguishes Android smartphones from USB flash
+drives, external SSDs/HDDs, card readers, USB hubs, mice, and keyboards
+— so plugged-in thumb drives will never trigger false USB alerts.
+
+
+2. PACKAGE CONTENTS & REQUIRED TOOLS
+--------------------------------------------------------------------
+A) Files included in ADB_Monitor_v2.6_Installer.zip:
+   - Install_ADB_Monitor.bat    [RECOMMENDED - GUI Installer]
+     Bilingual Setup Wizard (EN / PL). Installs per-user (no admin
+     rights required), can auto-download official Google adb.exe,
+     creates shortcuts, and registers the app in Windows Settings.
+   - adb_monitor.ps1            [REQUIRED - Unified EN / PL script]
+     Single bilingual script with live language switching and embedded
+     USB status icons.
+   - Uninstall_ADB_Monitor.bat  [OPTIONAL - GUI Uninstaller]
+     Cleanly removes the app, shortcuts, and Windows Apps entry (asks
+     whether to keep or delete your saved configuration).
+   - icons\                     [OPTIONAL - 4 USB .ico icons]
+     * usb-connected-256.ico      (green  - ADB connected + shortcuts)
+     * usb-disconnected-256_2.ico (gray   - no phone connected)
+     * connected-error.ico        (orange - transitional/warning states)
+     * usb-disconnected-256.ico   (red    - USB detected, no ADB)
+     Note: all 4 icons are also embedded inside adb_monitor.ps1 so
+     portable single-file usage works out of the box.
+   - README_EN.txt              - This manual (English).
+   - INSTRUKCJA.txt             - Polish manual (Polski).
+
+B) External Windows tools:
+   1. Android Platform-Tools (adb.exe) - [REQUIRED]
+      * The installer detects any existing adb.exe or downloads the
+        official Google Platform-Tools ZIP (~15 MB) automatically.
+      * Manual download:
+        https://developer.android.com/tools/releases/platform-tools
+      * Keep the whole folder (adb.exe, AdbWinApi.dll, AdbWinUsbApi.dll).
+
+   2. Android USB Drivers for Windows - [REQUIRED BY WINDOWS]
+      * Samsung : Samsung Android USB Driver
+      * LG      : LG Mobile Driver (LGUnitedMobileDriver)
+      * Pixel / Generic : Google USB Driver or OEM driver
+      (Windows 10/11 often installs MTP/ADB drivers via Windows Update.)
+
+   3. scrcpy (scrcpy.exe) - [OPTIONAL]
+      Only needed for screen mirroring and unlimited-duration scrcpy
+      recording.
+      * Download: https://github.com/Genymobile/scrcpy/releases
+      * Configure via: Settings -> Change scrcpy.exe path.
+
+C) Files & folders created automatically at runtime:
+   - adb_path.txt / scrcpy_path.txt : saved executable paths.
+   - adb_monitor_config.txt         : saved language (EN/PL), charge
+                                      limit, popup alert, PC cutoff hook,
+                                      Shizuku/Porter commands, GitHub repo.
+   - Desktop\ADB_Logs\              : logcat, dmesg, and bugreport.zip.
+   - Desktop\ADB_APK\               : exported APK files.
+
+
+3. INSTALLATION, UPGRADE & UNINSTALL
+--------------------------------------------------------------------
+Method 1 (Recommended - GUI Installer):
+  1. Extract the ENTIRE ZIP archive to any folder (do not launch the
+     installer directly from inside the compressed ZIP).
+  2. Double-click "Install_ADB_Monitor.bat".
+     * If Windows Defender SmartScreen appears, click "More info" ->
+       "Run anyway".
+  3. Choose your language (English / Polski), install folder (default:
+     %LOCALAPPDATA%\ADBMonitor), optional Google Platform-Tools download,
+     and shortcuts (Start Menu, Desktop, Windows Startup).
+  4. Click "Install".
+  * Upgrading from an older version automatically stops the running
+    instance and PRESERVES your existing adb_monitor_config.txt settings.
+
+Method 2 (Portable Mode — e.g., USB Flash Drive):
+  A) Via Install_ADB_Monitor.bat wizard (RECOMMENDED):
+     1. Check "Portable mode (e.g., USB flash drive)".
+     2. Select a destination folder on your USB drive (the wizard
+        auto-suggests a connected removable drive, e.g., E:\ADB_Monitor_Portable).
+     3. Click "Create Portable" — the wizard copies the script, icons,
+        manuals, bundles adb.exe (+ DLLs) into platform-tools\ using a
+        relative path, and creates "Start_ADB_Monitor.bat".
+     4. On any Windows PC (regardless of assigned drive letter),
+        double-click "Start_ADB_Monitor.bat" to run ADB Monitor.
+        No Windows shortcuts or registry entries are created.
+  B) Manual launch of standalone adb_monitor.ps1:
+     powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\path\to\adb_monitor.ps1"
+     Optional startup language override: -Language EN or -Language PL.
+
+Uninstall:
+  * Start Menu -> ADB Monitor -> Uninstall ADB Monitor, OR
+  * Windows Settings -> Apps -> Installed apps -> ADB Monitor -> Uninstall, OR
+  * Run "Uninstall_ADB_Monitor.bat" from the install folder.
+  Saved logs, screenshots, recordings, and APKs on your Desktop are
+  never deleted.
+
+
+4. PHONE SETUP (ONCE PER DEVICE)
+--------------------------------------------------------------------
+  1. On your phone, go to Settings -> About Phone -> Software Information.
+  2. Tap "Build number" 7 times to unlock Developer Options.
+  3. Open Developer Options and enable "USB debugging".
+  4. Connect via USB, unlock the screen, and check "Always allow from
+     this computer" on the "Allow USB debugging?" prompt, then tap Allow.
+
+
+5. SYSTEM TRAY USB ICON STATES
+--------------------------------------------------------------------
+  - GREEN USB ICON (checkmark)  : Phone connected via ADB (USB or Wi-Fi)
+                                  and ready. Hover to see model, mode,
+                                  battery %, W/A power, and time to full.
+  - GRAY USB ICON (X)           : No phone connected (USB flash drives
+                                  and external disks are ignored).
+  - ORANGE USB ICON (checkmark) : Transitional state — authorization
+                                  required on phone (Unauthorized),
+                                  Offline, or ADB server restarting.
+  - RED USB ICON (X)            : Windows detects an Android phone on
+                                  USB, but ADB cannot see it (check USB
+                                  Debugging, MTP mode, cable, or drivers).
+
+
+6. TRAY MENU FEATURES (RIGHT-CLICK ON THE TRAY ICON)
+--------------------------------------------------------------------
+  [Active Device]
+    * Defaults to Auto (prefers USB, then Wi-Fi) or lets you manually
+      switch between multiple connected Android devices (USB and Wi-Fi).
+
+  [Open Phone / Card / Photos (DCIM\Camera)]
+    * One-click Windows Explorer access to Internal Storage, SD Card,
+      or Camera photos over MTP.
+
+  [Quick Actions (PC <-> Phone)]  (NEW in v2.6)
+    * Open URL from PC clipboard on phone
+      Opens a copied URL (http/https/www) in your phone's browser.
+    * Type text from PC clipboard into phone field
+      Types clipboard text (up to 500 chars) directly into the focused
+      input field on the phone (great for long passwords or codes).
+    * Send file(s) to phone (adb push -> Download)...
+      Multi-file picker that pushes files over ADB to /sdcard/Download
+      and triggers Android's Media Scanner immediately.
+    * Record phone screen (MP4, up to 3 min)
+      Start/Stop toggle — records phone screen, cleanly finalizes the
+      MP4 on stop, pulls it to Desktop, and removes the temp file.
+
+  [ADB over Wi-Fi]
+    * Connect via Wi-Fi (from USB cable)
+      Detects phone IP, runs "adb tcpip 5555", and connects wirelessly.
+    * Pair wirelessly — Android 11+ (adb pair)...  (NEW in v2.6)
+      GUI dialog for cable-free Wireless Debugging pairing (pairing
+      IP:port, 6-digit code, and optional connect IP:port).
+    * Disconnect all Wi-Fi connections.
+
+  [ADB Tools]
+    * Device Info (storage, IP, system, root)...
+    * Feature Compatibility (Android / Root)...  (NEW in v2.6)
+      Automatically detects Android version, API level, manufacturer,
+      and root status (adb root / su / no root). Shows which features
+      are supported on the connected phone, disables unavailable items
+      (e.g., dmesg & sysfs cutoff without root, Odin mode on non-Samsung
+      devices), and suggests no-root alternatives.
+      Clean summary dialog with "Copy to Clipboard": model, serial,
+      Android/SDK, security patch, build/ROM, kernel, Wi-Fi IP, screen
+      resolution/DPI, battery, Shizuku/Porter status, and internal /
+      SD Card storage usage (df -h).
+    * Open ADB Console (CMD)       : opens Command Prompt in adb folder.
+    * Take Screenshot              : saves PNG to Desktop + Clipboard.
+    * Install APK file...          : installs .apk via "adb install -r".
+    * Mirror Phone Screen (scrcpy) — 4 profiles  (NEW in v2.6):
+        1. Standard
+        2. Turn phone screen off (--turn-screen-off --stay-awake)
+        3. Wi-Fi Low-Bandwidth (1024px / 2M / 30fps)
+        4. Record screen via scrcpy (MP4 on Desktop, no 3-min limit)
+    * App Management (no root)  (NEW in v2.6):
+        1. App Manager (Debloat / Export APK / Force-Stop)...
+           GUI with live search and 5 filters (User, System, Disabled,
+           All Installed, Uninstalled for user 0). Supports:
+           - Export APK (single or split APKs to Desktop\ADB_APK)
+           - Force-Stop and Clear Data (pm clear)
+           - Disable / Debloat (pm disable-user --user 0)
+           - Uninstall for user 0 (pm uninstall -k --user 0)
+           - Enable / Restore (cmd package install-existing + pm enable)
+        2. Quick Export APK from phone...
+        3. Clear app caches system-wide (pm trim-caches)
+        4. Force-Stop current foreground app.
+    * Error Logs / Diagnostics (ROM) — saves to Desktop\ADB_Logs with
+      automatic Device / Android / ROM / Kernel header:
+        1. Save current logcat (all buffers)
+        2. Save errors & crashes only (logcat E/F + crash)
+        3. Record live logcat (clear buffer & capture bug)
+        4. Save kernel log (dmesg - requires root)
+        5. Generate full bug report (bugreport.zip - works without root!)
+        6. Open logs folder (Desktop\ADB_Logs).
+    * Reboot Phone:
+      Normal Reboot / Recovery / Bootloader (Fastboot) /
+      Download Mode (Odin - Samsung).
+
+  [Battery & Charging]
+    * Live charging power (W), current (A), voltage (V), temperature
+      (°C), and estimated time remaining to full charge.
+    * Charge Limit: Disabled / 75% / 80% (recommended) / 85% / 90% / 95%.
+    * Show popup alert at limit (recommended without root)
+      Plays an alert sound and displays a topmost popup reminding you
+      to unplug the USB cable.
+    * PC command at limit (e.g., Wi-Fi smart plug / uhubctl)...
+      Optional Windows CMD command executed automatically when the limit
+      is hit — enables real hardware cutoff via Wi-Fi smart plugs or
+      PPPS USB hubs without rooting the phone.
+    * Hardware charge cutoff on phone (root only) + Resume charging.
+      Note: unrooted Android blocks writing to kernel charging sysfs
+      nodes; leave this unchecked on non-rooted devices.
+
+  [Shizuku / Porter / SD Maid SE]
+    * Live status check for Shizuku, Porter
+      (https://github.com/d4rken-org/porter), and SD Maid SE (fixed
+      process detection on Android 10+ mksh without root).
+    * Auto-detects startup binaries via "pm path" (survives app updates
+      when Android randomizes the package folder name).
+    * Set / edit Shizuku / Porter startup command...
+      Paste the exact command shown in Porter (Start by connecting to a
+      computer -> View command) or Shizuku. The script normalizes the
+      adb prefix and saves it permanently to adb_monitor_config.txt.
+    * Prepare & launch SD Maid SE — starts Porter/Shizuku if needed,
+      grants helpful ADB appops, and opens SD Maid SE.
+    * Auto-start Shizuku/Porter on connect.
+
+  [Settings]
+    * Language / Język         : switch English (EN) <-> Polski (PL)
+                                 instantly without restarting.
+    * Run at Windows startup   : one-click Autostart toggle.
+    * Check for updates (GitHub)... / Set GitHub repository...
+      Queries https://github.com/odyn1982/ADB-MONITOR for newer releases
+      and can AUTOMATICALLY download the release ZIP, update program files
+      (preserving your settings & platform-tools), and relaunch the app!
+    * Change adb.exe path / Change scrcpy.exe path.
+
+
+7. TROUBLESHOOTING
+--------------------------------------------------------------------
+  - Tray icon stays RED when phone is plugged in:
+    1) Unlock the phone and confirm USB Debugging is enabled.
+    2) Change USB mode from "Charging only" to "File Transfer (MTP)".
+    3) Right-click tray icon -> "Restart ADB Server".
+    4) Try another USB cable (some cables are charge-only).
+    5) Install your manufacturer's Windows USB driver (Samsung/LG/Google).
+
+  - On-device charge cutoff does not stop charging (no root):
+    Unrooted Android blocks modifying kernel charging files. Uncheck
+    "Hardware charge cutoff on phone (root only)" and use "Show popup
+    alert at limit" or "PC command at limit" (smart plug / uhubctl).
+
+  - Porter or Shizuku fails to start after an app update:
+    Open Shizuku / Porter -> "Set / edit startup command..." and paste
+    the updated command from the phone app (or leave it empty to let
+    ADB Monitor auto-detect the new path).
+
+  - Windows SmartScreen warning when running the installer:
+    Click "More info" -> "Run anyway". Both .bat and .ps1 files are
+    plain-text scripts you can inspect in Notepad.

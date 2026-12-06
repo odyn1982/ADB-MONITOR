@@ -1,0 +1,278 @@
+﻿====================================================================
+  ADB MONITOR v2.6 (PL / EN) - PEŁNA INSTRUKCJA OBSŁUGI (PL)
+====================================================================
+
+1. CO TO JEST ADB MONITOR?
+--------------------------------------------------------------------
+ADB Monitor to lekki, dwujęzyczny (PL / EN) program działający w
+zasobniku systemowym Windows (obok zegara), przeznaczony dla
+użytkowników smartfonów Android, testerów ROM-ów i deweloperów.
+
+Program działa na Windows 10 i Windows 11 (wbudowany PowerShell 5.1,
+bez dodatkowych środowisk i bez uprawnień administratora) i obsługuje
+smartfony Samsung, LG, Google Pixel, Xiaomi, Motorola, Huawei, Honor,
+OnePlus, OPPO, Realme, Sony, Nokia, ASUS, Nothing i inne.
+
+Automatycznie odróżnia smartfony Android od pendrive'ów, dysków
+SSD/HDD, czytników kart, hubów USB oraz myszy/klawiatur — dzięki temu
+podłączone pamięci USB nigdy nie wywołują fałszywych alertów.
+
+
+2. ZAWARTOŚĆ PACZKI I WYMAGANE NARZĘDZIA
+--------------------------------------------------------------------
+A) Pliki w paczce ADB_Monitor_v2.6_Installer.zip:
+   - Install_ADB_Monitor.bat    [ZALECANY - instalator graficzny GUI]
+     Dwujęzyczny kreator instalacji (PL / EN). Instaluje program bez
+     uprawnień administratora, może sam pobrać oficjalne adb.exe od
+     Google, tworzy skróty i rejestruje program w Ustawieniach Windows.
+   - adb_monitor.ps1            [WYMAGANY - główny skrypt PL / EN]
+     Jeden połączony skrypt z przełącznikiem języka w locie i
+     wbudowanymi ikonami USB.
+   - Uninstall_ADB_Monitor.bat  [OPCJONALNY - deinstalator GUI]
+     Bezpiecznie usuwa program, skróty i wpis w Windows (pyta, czy
+     zachować zapisane ustawienia).
+   - icons\                     [OPCJONALNY - 4 ikony USB .ico]
+     * usb-connected-256.ico      (zielona - połączono ADB + skróty)
+     * usb-disconnected-256_2.ico (szara   - brak telefonu)
+     * connected-error.ico        (pomarańczowa - stany przejściowe)
+     * usb-disconnected-256.ico   (czerwona - wykryto USB, brak ADB)
+     Uwaga: wszystkie 4 ikony są też wbudowane w adb_monitor.ps1, więc
+     skrypt działa z nimi również jako pojedynczy plik przenośny.
+   - INSTRUKCJA.txt             - Ten plik (instrukcja PL).
+   - README_EN.txt              - Instrukcja po angielsku (EN).
+
+B) Zewnętrzne narzędzia Windows:
+   1. Android Platform-Tools (adb.exe) - [WYMAGANE]
+      * Instalator wykrywa istniejące adb.exe lub pobiera oficjalną
+        paczkę Google (~15 MB) jednym kliknięciem.
+      * Ręczne pobieranie:
+        https://developer.android.com/tools/releases/platform-tools
+      * Zachowaj cały folder (adb.exe, AdbWinApi.dll, AdbWinUsbApi.dll).
+
+   2. Sterowniki USB telefonu dla Windows - [WYMAGANE PRZEZ WINDOWS]
+      * Samsung : Samsung Android USB Driver
+      * LG      : LG Mobile Driver (LGUnitedMobileDriver)
+      * Pixel / inne : Google USB Driver lub sterowniki producenta
+      (Windows 10/11 często instaluje je automatycznie przez Windows Update).
+
+   3. scrcpy (scrcpy.exe) - [OPCJONALNE]
+      Potrzebne tylko do podglądu/sterowania ekranem telefonu i
+      nagrywania przez scrcpy.
+      * Pobieranie: https://github.com/Genymobile/scrcpy/releases
+      * Ścieżkę wskażesz w: Ustawienia -> Zmień ścieżkę scrcpy.exe.
+
+C) Pliki i foldery tworzone automatycznie podczas pracy:
+   - adb_path.txt / scrcpy_path.txt : zapamiętane ścieżki do narzędzi.
+   - adb_monitor_config.txt         : język (PL/EN), limit ładowania,
+                                      alarm okienkowy, komenda PC,
+                                      komendy Shizuku/Porter, repo GitHub.
+   - Pulpit\ADB_Logi\              : logcat, dmesg, bugreport.zip.
+   - Pulpit\ADB_APK\               : wyeksportowane pliki APK.
+
+
+3. INSTALACJA, AKTUALIZACJA I ODINSTALOWANIE
+--------------------------------------------------------------------
+Metoda 1 (Zalecana - instalator graficzny):
+  1. Rozpakuj CAŁE archiwum ZIP do dowolnego folderu (nie uruchamiaj
+     instalatora ze środka spakowanego pliku ZIP).
+  2. Kliknij dwukrotnie "Install_ADB_Monitor.bat".
+     * Jeśli pojawi się okno Windows SmartScreen, kliknij
+       "Więcej informacji" -> "Uruchom mimo to".
+  3. Wybierz język (Polski / English), folder instalacji (domyślnie
+     %LOCALAPPDATA%\ADBMonitor), opcję pobrania adb.exe oraz skróty
+     (Menu Start, Pulpit, Autostart z Windows).
+  4. Kliknij "Zainstaluj".
+  * Aktualizacja ze starszej wersji automatycznie zatrzymuje działającą
+    kopię i ZACHOWUJE Twoje ustawienia w adb_monitor_config.txt.
+
+Metoda 2 (Wersja przenośna / Portable — np. na pendrive):
+  A) Przez kreator Install_ADB_Monitor.bat (ZALECANE):
+     1. Zaznacz opcję "Tryb przenośny / Portable (np. na pendrive)".
+     2. Wybierz folder docelowy na pendrive'ie (kreator sam podpowie
+        wykryty dysk USB, np. E:\ADB_Monitor_Portable).
+     3. Kliknij "Utwórz Portable" — instalator skopiuje skrypt, ikony,
+        instrukcje, dołączy adb.exe (+ DLL) w podfolderze platform-tools
+        z relatywną ścieżką i utworzy plik "Start_ADB_Monitor.bat".
+     4. Na dowolnym komputerze Windows (niezależnie od litery dysku)
+        uruchamiaj program dwuklikiem na "Start_ADB_Monitor.bat".
+        System Windows nie jest w żaden sposób modyfikowany.
+  B) Ręczne uruchomienie samego pliku adb_monitor.ps1:
+     powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\ścieżka\adb_monitor.ps1"
+     Opcjonalny parametr języka: -Language PL lub -Language EN.
+
+Odinstalowanie:
+  * Menu Start -> ADB Monitor -> Odinstaluj ADB Monitor, LUB
+  * Ustawienia Windows -> Aplikacje -> ADB Monitor -> Odinstaluj, LUB
+  * Uruchom "Uninstall_ADB_Monitor.bat" z folderu instalacji.
+  Zapisane logi, zrzuty ekranu, nagrania i pliki APK na Pulpicie
+  nigdy nie są usuwane.
+
+
+4. PRZYGOTOWANIE TELEFONU (RAZ NA KAŻDY TELEFON)
+--------------------------------------------------------------------
+  1. Na telefonie wejdź w: Ustawienia -> Informacje o telefonie ->
+     Informacje o oprogramowaniu.
+  2. Kliknij 7 razy "Numer kompilacji" (Build number), aby odblokować
+     Opcje programisty.
+  3. Wejdź w Opcje programisty i włącz "Debugowanie USB".
+  4. Podłącz telefon kablem USB, odblokuj ekran i w oknie
+     "Zezwalać na debugowanie USB?" zaznacz "Zawsze zezwalaj na tym
+     komputerze", a następnie kliknij "Zezwalaj".
+
+
+5. ZNACZENIE IKON USB W ZASOBNIKU SYSTEMOWYM
+--------------------------------------------------------------------
+  - ZIELONA IKONA USB (ptaszek)       : Telefon połączony przez ADB
+                                        (USB lub Wi-Fi) i gotowy.
+                                        Najedź kursorem, aby zobaczyć
+                                        model, tryb, baterię, W/A i czas.
+  - SZARA IKONA USB (krzyżyk)         : Brak podłączonego telefonu
+                                        (pendrive'y i dyski są ignorowane).
+  - POMARAŃCZOWA IKONA USB (ptaszek)  : Stan przejściowy — wymagana zgoda
+                                        na telefonie (Nieautoryzowany),
+                                        status Offline lub restart ADB.
+  - CZERWONA IKONA USB (krzyżyk)      : Windows wykrył smartfon na USB,
+                                        ale ADB go nie widzi (sprawdź
+                                        Debugowanie USB, MTP lub kabel).
+
+
+6. FUNKCJE MENU (PRAWY KLIK NA IKONIE W ZASOBNIKU)
+--------------------------------------------------------------------
+  [Aktywne urządzenie]
+    * Automatycznie wybiera urządzenie (preferuje USB, potem Wi-Fi)
+      lub pozwala ręcznie przełączać się między kilkoma podłączonymi
+      telefonami naraz (USB i Wi-Fi).
+
+  [Otwórz Phone / Card / Zdjęcia (DCIM\Camera)]
+    * Jednym kliknięciem otwiera w Eksploratorze Windows pamięć
+      wewnętrzną telefonu, kartę SD lub folder zdjęć aparatu (MTP).
+
+  [Szybkie akcje (PC <-> Telefon)]  (NOWOŚĆ w v2.6)
+    * Otwórz link ze schowka PC na telefonie
+      Otwiera skopiowany na PC adres URL (http/https/www) w przeglądarce
+      na telefonie.
+    * Wyślij tekst ze schowka PC do pola na telefonie
+      Wpisuje tekst ze schowka (do 500 znaków) bezpośrednio w aktywne
+      pole na telefonie (np. długie hasła, kody).
+    * Wyślij plik(i) na telefon (adb push -> Download)...
+      Wybór jednego lub wielu plików i szybkie przesłanie przez ADB do
+      /sdcard/Download wraz z odświeżeniem skanera mediów.
+    * Nagrywaj ekran telefonu (MP4, do 3 min)
+      Przycisk Start/Stop — nagrywa ekran telefonu, po zatrzymaniu
+      pobiera gotowy plik MP4 na Pulpit i usuwa plik tymczasowy z telefonu.
+
+  [ADB po Wi-Fi]
+    * Połącz przez Wi-Fi (z kabla USB)
+      Wykrywa IP telefonu, przełącza ADB na port 5555 i łączy bezprzewodowo.
+    * Paruj bez kabla — Android 11+ (adb pair)...  (NOWOŚĆ w v2.6)
+      Okno do parowania bez kabla USB (adres IP:port parowania,
+      6-cyfrowy kod oraz opcjonalny IP:port do natychmiastowego połączenia).
+    * Rozłącz wszystkie połączenia Wi-Fi.
+
+  [Narzędzia ADB]
+    * Informacje o urządzeniu (pamięć, IP, system, root)...
+    * Zgodność funkcji (Android / Root)...  (NOWOŚĆ w v2.6)
+      Automatycznie wykrywa wersję Androida, API, producenta i status
+      roota (adb root / su / brak roota). Wskazuje, które funkcje są
+      dostępne na podłączonym telefonie, blokuje niedostępne opcje
+      (np. dmesg i odcięcie sysfs bez roota, tryb Odin na telefonach
+      innych niż Samsung) oraz podaje alternatywy bez roota.
+      Czytelne okno z przyciskiem "Kopiuj do schowka": model, serial,
+      Android/SDK, poprawki bezpieczeństwa, build/ROM, kernel, IP Wi-Fi,
+      rozdzielczość/DPI, bateria, status Shizuku/Porter oraz wolne
+      miejsce w pamięci wewnętrznej i na karcie SD (df -h).
+    * Otwórz konsolę ADB (CMD)      : wiersz poleceń w folderze adb.
+    * Zrób zrzut ekranu             : zapisuje PNG na Pulpicie + schowek.
+    * Zainstaluj plik APK...        : instaluje plik .apk (adb install -r).
+    * Pokaż ekran telefonu (scrcpy) — 4 profile  (NOWOŚĆ w v2.6):
+        1. Standardowy
+        2. Z wyłączonym ekranem telefonu (--turn-screen-off --stay-awake)
+        3. Tryb oszczędny po Wi-Fi (1024px / 2M / 30fps)
+        4. Nagrywaj ekran przez scrcpy (MP4 na Pulpit, bez limitu 3 min)
+    * Zarządzanie aplikacjami (bez roota)  (NOWOŚĆ w v2.6):
+        1. Menedżer aplikacji (Debloat / Eksport APK / Force-Stop)...
+           Okno z wyszukiwarką i 5 filtrami (Użytkownika, Systemowe,
+           Wyłączone, Wszystkie, Odinstalowane dla użytkownika).
+           Pozwala na:
+           - Eksport APK (pojedyncze i split-APK do Pulpit\ADB_APK)
+           - Force-Stop oraz Wyczyść dane (pm clear)
+           - Wyłączanie (pm disable-user --user 0)
+           - Odinstalowywanie dla użytkownika (pm uninstall -k --user 0)
+           - Włączanie i przywracanie (install-existing + pm enable)
+        2. Szybki eksport APK z telefonu...
+        3. Wyczyść pamięć podręczną aplikacji (pm trim-caches)
+        4. Wymuś zatrzymanie bieżącej aplikacji na ekranie.
+    * Dziennik błędów / Logi (ROM) — zapis do Pulpit\ADB_Logi z pełnym
+      nagłówkiem urządzenia i ROM-u:
+        1. Zapisz bieżący logcat (wszystkie zdarzenia)
+        2. Zapisz tylko błędy i crashe (logcat E/F + crash)
+        3. Nagrywaj logcat na żywo (wyczyść bufor i nagraj błąd)
+        4. Zapisz log jądra (dmesg - wymaga root)
+        5. Generuj pełny raport błędów (bugreport.zip - działa bez roota!)
+        6. Otwórz folder z logami (Pulpit\ADB_Logi).
+    * Restart telefonu:
+      Zwykły restart / Tryb Recovery / Bootloader (Fastboot) /
+      Download (Odin - Samsung).
+
+  [Bateria i ładowanie]
+    * Podgląd na żywo mocy (W), natężenia (A), napięcia (V), temperatury
+      (°C) i szacowanego czasu do pełnego naładowania.
+    * Limit ładowania: Wyłączony / 75% / 80% (zalecany) / 85% / 90% / 95%.
+    * Pokaż okno alarmu przy limicie (zalecane bez roota)
+      Po osiągnięciu progu odtwarza dźwięk i wyświetla okno na wierzchu
+      ekranu przypominające o odłączeniu kabla.
+    * Komenda PC przy limicie (np. gniazdko Wi-Fi / uhubctl)...
+      Opcjonalna komenda Windows (CMD) uruchamiana automatycznie po
+      osiągnięciu limitu — umożliwia fizyczne odcięcie ładowania po
+      stronie PC / gniazdka Wi-Fi bez roota w telefonie.
+    * Odcinaj ładowanie sprzętowo w telefonie (tylko root) + Wznów.
+      Uwaga: na telefonach BEZ roota Android blokuje zapis do plików
+      jądra (sysfs), dlatego tę opcję należy zostawić wyłączoną.
+
+  [Shizuku / Porter / SD Maid SE]
+    * Sprawdza status Shizuku, Porter (https://github.com/d4rken-org/porter)
+      oraz SD Maid SE (poprawione wykrywanie na Android 10+ bez roota).
+    * Automatycznie wyszukuje binarkę startową przez pm path (odporne
+      na aktualizacje aplikacji zmieniające losową nazwę folderu).
+    * Wklej / zmień komendę startową Shizuku... / Porter...
+      Możesz wkleić dokładną komendę z aplikacji (np. Porter -> Start by
+      connecting to a computer -> View command). Skrypt sam dostosuje
+      przedrostek adb.exe i zapamięta ją na stałe w adb_monitor_config.txt.
+    * Przygotuj i uruchom SD Maid SE — uruchamia most (Porter/Shizuku),
+      nadaje uprawnienia ADB i otwiera SD Maid SE.
+    * Auto-uruchamianie Shizuku/Porter po podłączeniu telefonu.
+
+  [Ustawienia]
+    * Język / Language         : przełączanie Polski (PL) <-> English (EN)
+                                 natychmiast, bez restartu programu.
+    * Uruchamiaj z Windows     : włącza/wyłącza Autostart jednym klikiem.
+    * Sprawdź aktualizacje (GitHub)... / Ustaw repozytorium GitHub...
+      Sprawdza najnowsze wydania w https://github.com/odyn1982/ADB-MONITOR
+      i potrafi AUTOMATYCZNIE pobrać paczkę ZIP, podmienić pliki programu
+      (z zachowaniem ustawień i platform-tools) oraz zrestartować aplikację!
+    * Zmień ścieżkę adb.exe / Zmień ścieżkę scrcpy.exe.
+
+
+7. ROZWIĄZYWANIE PROBLEMÓW
+--------------------------------------------------------------------
+  - Ikona świeci się na CZERWONO mimo podłączenia telefonu:
+    1) Odblokuj ekran i upewnij się, że Debugowanie USB jest włączone.
+    2) Zmień tryb USB z "Tylko ładowanie" na "Przesyłanie plików (MTP)".
+    3) Kliknij prawym przyciskiem ikonę -> "Restartuj serwer ADB".
+    4) Sprawdź inny kabel USB (niektóre kable są tylko do ładowania).
+    5) Zainstaluj sterowniki USB producenta (Samsung / LG / Google).
+
+  - Odcięcie ładowania na telefonie nie działa (brak roota):
+    Android bez uprawnień roota zawsze blokuje zmianę stanu ładowania
+    od strony telefonu. Wyłącz opcję "Odcinaj ładowanie sprzętowo w
+    telefonie (tylko root)" i korzystaj z "Pokaż okno alarmu przy
+    limicie" lub z "Komenda PC przy limicie" (gniazdko Wi-Fi / uhubctl).
+
+  - Porter lub Shizuku nie startuje automatycznie po aktualizacji:
+    W menu Shizuku / Porter kliknij "Wklej / zmień komendę startową...",
+    wklej aktualne polecenie z aplikacji na telefonie i kliknij Zapisz
+    (lub zostaw pole puste, aby skrypt ponownie wykrył ścieżkę sam).
+
+  - Niebieskie okno Windows SmartScreen przy instalacji:
+    Kliknij "Więcej informacji" -> "Uruchom mimo to". Skrypty .bat i .ps1
+    są w 100% otwarte i czytelne w Notatniku.
