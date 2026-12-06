@@ -1,4 +1,7 @@
-﻿Add-Type -AssemblyName System.Windows.Forms
+﻿# ============================================================
+# ADB Monitor v2.2 (PL)
+# ============================================================
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # Zabezpieczenie przed uruchomieniem dwóch kopii naraz
@@ -6,6 +9,7 @@ $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, "Global\ADBMonitorTrayApp", [ref]$createdNew)
 if (-not $createdNew) { exit }
 
+$script:AppVersion       = "2.2"
 $script:AdbConfigFile    = Join-Path $PSScriptRoot "adb_path.txt"
 $script:ScrcpyConfigFile = Join-Path $PSScriptRoot "scrcpy_path.txt"
 $script:AdbPath          = $null
@@ -270,6 +274,8 @@ $notify.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
+$itemVersion = $menu.Items.Add("ADB Monitor v$($script:AppVersion)")
+$itemVersion.Enabled = $false
 $itemStatus = $menu.Items.Add("Status: Sprawdzanie...")
 $itemStatus.Enabled = $false
 $menu.Items.Add("-") | Out-Null
@@ -608,7 +614,7 @@ function Get-DeviceLogHeader([string]$serial, [string]$logTitle) {
 
     $lines = @(
         "================================================================",
-        "  ADB Monitor - $logTitle",
+        "  ADB Monitor v$($script:AppVersion) - $logTitle",
         "================================================================",
         "Data zapisu     : $now",
         "Urządzenie      : $mfr $mod ($dev)",
