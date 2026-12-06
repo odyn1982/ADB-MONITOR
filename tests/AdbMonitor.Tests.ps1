@@ -207,6 +207,26 @@ SYSFS_battery_charge_full_design=5000000
         ($s | Where-Object { $_.Kind -eq 'pair' }).Address | Should -Be '192.168.1.20:41000'
         ($s | Where-Object { $_.Kind -eq 'connect' }).Address | Should -Be '192.168.1.20:37123'
     }
+    It 'Expand-ApkContainer flattens entries and finds OBB data' {
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $zipPath = Join-Path $env:TEMP ('adbm_test_' + [guid]::NewGuid().ToString('N') + '.xapk')
+        $fs = [System.IO.File]::Open($zipPath, [System.IO.FileMode]::CreateNew)
+        $zip = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
+        foreach ($n in @('base.apk', 'config.arm64_v8a.apk', '../evil.apk', 'Android/obb/com.game/main.1.com.game.obb', 'manifest.json')) {
+            $w = New-Object System.IO.StreamWriter($zip.CreateEntry($n).Open()); $w.Write('x'); $w.Dispose()
+        }
+        $zip.Dispose(); $fs.Dispose()
+        try {
+            $r = Expand-ApkContainer $zipPath
+            @($r.Apks).Count | Should -Be 3
+            @($r.Obbs).Count | Should -Be 1
+            @($r.Obbs)[0].Pkg | Should -Be 'com.game'
+            foreach ($a in @($r.Apks)) { (Split-Path $a -Parent) | Should -Be $r.Dir }
+        } finally {
+            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+            if ($r -and $r.Dir) { Remove-Item -LiteralPath $r.Dir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
     It 'Get-SmartPlugRequest builds safe requests and rejects bad input' {
         (Get-SmartPlugRequest 'Shelly1' '192.168.1.50' '' $false).Uri | Should -Be 'http://192.168.1.50/relay/0?turn=off'
         (Get-SmartPlugRequest 'Shelly2' '192.168.1.50' '' $true).Uri | Should -Be 'http://192.168.1.50/rpc/Switch.Set?id=0&on=true'

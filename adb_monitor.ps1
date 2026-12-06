@@ -5812,7 +5812,7 @@ function Expand-ApkContainer([string]$path) {
     } finally {
         $zip.Dispose()
     }
-    return @{ Dir = $dir; Apks = @($apks); Obbs = @($obbs); HasToc = $hasToc }
+    return @{ Dir = $dir; Apks = $apks.ToArray(); Obbs = $obbs.ToArray(); HasToc = $hasToc }
 }
 
 function ConvertFrom-AaptBadging([string]$text) {
@@ -6488,7 +6488,8 @@ function ConvertFrom-RuntimePermissions([string]$text) {
             $inSection = $false
         }
     }
-    return @($list)
+    # Not @($list): PowerShell 5.1 throws "Argument types do not match" for a List[object] of hashtables
+    return $list.ToArray()
 }
 
 function Show-AppPermissionsDialog([string]$serial, [string]$pkg) {
