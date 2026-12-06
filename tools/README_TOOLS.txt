@@ -8,19 +8,25 @@ ADB Monitor automatycznie wykrywa narzędzia umieszczone tutaj
 (priorytetowo przed systemowym PATH, dzięki czemu działa w 100%
 samodzielnie również z pendrive'a w trybie Portable):
 
-  tools\adb\      -> adb.exe + AdbWinApi.dll, AdbWinUsbApi.dll,
-                     libwinpthread-1.dll (oraz opcjonalnie fastboot.exe)
-  tools\scrcpy\   -> scrcpy.exe + scrcpy-server + SDL2.dll,
-                     avcodec/avformat/avutil/swresample/swscale DLLs,
-                     libusb-1.0.dll
+  tools\adb\      -> JEDYNA, najnowsza kopia adb.exe (+ AdbWinApi.dll,
+                     AdbWinUsbApi.dll, libwinpthread-1.dll, fastboot.exe).
+                     Instalator porównuje wersje (adb version) między
+                     wskazanym/pobranym adb.exe a adb.exe z paczki scrcpy
+                     i kopiuje tutaj wyłącznie najnowszą wersję.
+  tools\scrcpy\   -> scrcpy.exe + scrcpy-server + SDL2.dll + biblioteki
+                     avcodec/avformat/avutil/swresample/swscale + libusb
+                     (BEZ duplikatu adb.exe!) oraz scrcpy_run.bat do
+                     ręcznego uruchamiania scrcpy ze wspólnym tools\adb\adb.exe.
   tools\ffmpeg\   -> ffmpeg.exe (+ opcjonalnie ffprobe.exe oraz DLL,
-                     jeśli używasz wersji shared)
+                     jeśli używasz wersji shared).
 
-Dlaczego osobne podfoldery?
-scrcpy i ffmpeg korzystają z własnych bibliotek avcodec/avformat/avutil
-w różnych wersjach. Osobne podfoldery zapobiegają konfliktom DLL, a
-ADB Monitor automatycznie przekazuje zmienną ADB do scrcpy oraz dodaje
-wszystkie podfoldery tools\ do PATH w konsoli ADB (CMD).
+Dlaczego jedno adb.exe i osobne podfoldery?
+* Jedno adb.exe eliminuje błędy "adb server version doesn't match"
+  i zrywanie połączeń ADB Wi-Fi / logcat przy uruchamianiu scrcpy.
+* Osobne podfoldery scrcpy\ i ffmpeg\ zapobiegają konfliktom wersji
+  bibliotek DLL (avcodec/avformat/avutil).
+* ADB Monitor automatycznie przekazuje zmienną ADB do scrcpy oraz
+  dodaje wszystkie podfoldery tools\ do PATH w konsoli ADB (CMD).
 
 
 [EN] How does the tools\ folder work?
@@ -29,16 +35,22 @@ ADB Monitor automatically detects tools placed here (with higher
 priority than the system PATH, making both standard and Portable USB
 setups completely self-contained):
 
-  tools\adb\      -> adb.exe + AdbWinApi.dll, AdbWinUsbApi.dll,
-                     libwinpthread-1.dll (and optional fastboot.exe)
-  tools\scrcpy\   -> scrcpy.exe + scrcpy-server + SDL2.dll,
-                     avcodec/avformat/avutil/swresample/swscale DLLs,
-                     libusb-1.0.dll
+  tools\adb\      -> SINGLE newest adb.exe (+ AdbWinApi.dll,
+                     AdbWinUsbApi.dll, libwinpthread-1.dll, fastboot.exe).
+                     The installer compares versions (adb version) between
+                     selected/downloaded adb.exe and scrcpy's bundled adb.exe
+                     and keeps only the newest version here.
+  tools\scrcpy\   -> scrcpy.exe + scrcpy-server + SDL2.dll + avcodec /
+                     avformat / avutil / swresample / swscale / libusb DLLs
+                     (NO duplicate adb.exe!) plus scrcpy_run.bat for manual
+                     launches using the shared tools\adb\adb.exe.
   tools\ffmpeg\   -> ffmpeg.exe (+ optional ffprobe.exe and DLLs
-                     if using a shared FFmpeg build)
+                     if using a shared FFmpeg build).
 
-Why separate subfolders?
-scrcpy and ffmpeg often ship different versions of avcodec/avformat/
-avutil DLLs. Separate subfolders prevent DLL conflicts, while ADB
-Monitor automatically passes the ADB env variable to scrcpy and adds
-all tools\ subfolders to PATH when opening the ADB Console (CMD).
+Why a single adb.exe and separate subfolders?
+* A single adb.exe eliminates "adb server version doesn't match" errors
+  and prevents ADB Wi-Fi / logcat drops when launching scrcpy.
+* Separate scrcpy\ and ffmpeg\ subfolders prevent DLL version conflicts
+  (avcodec/avformat/avutil).
+* ADB Monitor automatically passes the ADB env variable to scrcpy and
+  adds all tools\ subfolders to PATH when opening the ADB Console (CMD).

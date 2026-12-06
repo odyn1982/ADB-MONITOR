@@ -63,7 +63,9 @@ B) Zewnętrzne narzędzia Windows:
       Podgląd/sterowanie ekranem telefonu i nagrywanie przez scrcpy.
       * Pobieranie: https://github.com/Genymobile/scrcpy/releases
       * Wskaż w instalatorze (skopiowany zostanie scrcpy.exe +
-        scrcpy-server + wymagane DLL do tools\scrcpy\) lub w Ustawieniach.
+        scrcpy-server + wymagane DLL + scrcpy_run.bat do tools\scrcpy\,
+        bez duplikatu adb.exe — instalator porówna wersje przez
+        'adb version' i zostawi jedną najnowszą kopię w tools\adb\).
 
    4. FFmpeg (ffmpeg.exe) - [OPCJONALNE]
       Konwersja nagrań ekranu (MP4 -> lekki MP4 / animowany GIF / MP3).

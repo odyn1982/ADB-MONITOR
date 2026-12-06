@@ -15,7 +15,7 @@ $InstallerDir        = Split-Path -Parent $env:BAT_FILE
 $AppVersion          = "2.6"
 $UninstallBatBase64  = "QGVjaG8gb2ZmDQpzZXRsb2NhbA0Kc2V0ICJCQVRfRklMRT0lfmYwIg0KcG93ZXJzaGVsbC5leGUgLU5vUHJvZmlsZSAtU1RBIC1FeGVjdXRpb25Qb2xpY3kgQnlwYXNzIC1XaW5kb3dTdHlsZSBIaWRkZW4gLUNvbW1hbmQgIiRjPVtTeXN0ZW0uSU8uRmlsZV06OlJlYWRBbGxUZXh0KCRlbnY6QkFUX0ZJTEUsW1N5c3RlbS5UZXh0LkVuY29kaW5nXTo6VVRGOCk7JG09JyMjI1BTXycrJ1NUQVJUIyMjJzskaT0kYy5JbmRleE9mKCRtKTtpZigkaSAtZ2UgMCl7Jihbc2NyaXB0YmxvY2tdOjpDcmVhdGUoJGMuU3Vic3RyaW5nKCRpKyRtLkxlbmd0aCkpKX0iDQpleGl0IC9iICVlcnJvcmxldmVsJQ0KIyMjUFNfU1RBUlQjIyMNCiMgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09DQojIEFEQiBNb25pdG9yIHYyLjYgLSBVbmluc3RhbGxlciAoUEwgLyBFTikNCiMgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09DQpBZGQtVHlwZSAtQXNzZW1ibHlOYW1lIFN5c3RlbS5XaW5kb3dzLkZvcm1zDQpBZGQtVHlwZSAtQXNzZW1ibHlOYW1lIFN5c3RlbS5EcmF3aW5nDQoNCiRJbnN0YWxsZXJEaXIgPSBTcGxpdC1QYXRoIC1QYXJlbnQgJGVudjpCQVRfRklMRQ0KJEluc3RhbGxEaXIgICA9ICRJbnN0YWxsZXJEaXINCmlmICgtbm90IChUZXN0LVBhdGggKEpvaW4tUGF0aCAkSW5zdGFsbERpciAiYWRiX21vbml0b3IucHMxIikpKSB7DQogICAgJGZhbGxiYWNrID0gSm9pbi1QYXRoICRlbnY6TE9DQUxBUFBEQVRBICJBREJNb25pdG9yIg0KICAgIGlmIChUZXN0LVBhdGggJGZhbGxiYWNrKSB7ICRJbnN0YWxsRGlyID0gJGZhbGxiYWNrIH0NCn0NCg0KIyBNb3ZlIHdvcmtpbmcgZGlyZWN0b3J5IG91dCBvZiAkSW5zdGFsbERpciBzbyBXaW5kb3dzIGRvZXMgbm90IGxvY2sgdGhlIGZvbGRlciBkdXJpbmcgcm1kaXINCnRyeSB7IFNldC1Mb2NhdGlvbiAkZW52OlRFTVAgfSBjYXRjaCB7fQ0KDQojIERldGVjdCBsYW5ndWFnZSBmcm9tIGNvbmZpZyBvciBXaW5kb3dzIFVJDQokdWlMYW5nID0gW1N5c3RlbS5HbG9iYWxpemF0aW9uLkN1bHR1cmVJbmZvXTo6Q3VycmVudFVJQ3VsdHVyZS5Ud29MZXR0ZXJJU09MYW5ndWFnZU5hbWUuVG9VcHBlcigpDQokTGFuZyA9IGlmICgkdWlMYW5nIC1lcSAiUEwiKSB7ICJQTCIgfSBlbHNlIHsgIkVOIiB9DQokY2ZnRmlsZSA9IEpvaW4tUGF0aCAkSW5zdGFsbERpciAiYWRiX21vbml0b3JfY29uZmlnLnR4dCINCmlmIChUZXN0LVBhdGggJGNmZ0ZpbGUpIHsNCiAgICB0cnkgew0KICAgICAgICBmb3JlYWNoICgkbG4gaW4gKEdldC1Db250ZW50ICRjZmdGaWxlIC1FbmNvZGluZyBVVEY4IC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlKSkgew0KICAgICAgICAgICAgaWYgKCRsbiAtbWF0Y2ggJ15ccypMYW5ndWFnZVxzKj1ccyooUEx8RU4pXHMqJCcpIHsgJExhbmcgPSAkbWF0Y2hlc1sxXS5Ub1VwcGVyKCkgfQ0KICAgICAgICB9DQogICAgfSBjYXRjaCB7fQ0KfQ0KDQokVCA9IGlmICgkTGFuZyAtZXEgIlBMIikgew0KICAgIEB7DQogICAgICAgIFRpdGxlICAgICAgID0gIkRlaW5zdGFsYXRvciBBREIgTW9uaXRvciB2Mi42Ig0KICAgICAgICBDb25maXJtICAgICA9ICJDenkgbmEgcGV3bm8gY2hjZXN6IG9kaW5zdGFsb3dhxIcgQURCIE1vbml0b3IgeiBmb2xkZXJ1OmByYG4kSW5zdGFsbERpcmByYG5gcmBuWm9zdGFuxIUgdXN1bmnEmXRlIHNrcsOzdHkgKE1lbnUgU3RhcnQsIFB1bHBpdCwgQXV0b3N0YXJ0KSwgZm9sZGVyIHRvb2xzXCBvcmF6IHdwaXMgdyBwcm9ncmFtYWNoIFdpbmRvd3MuIg0KICAgICAgICBLZWVwQ2ZnICAgICA9ICJDenkgdXN1bsSFxIcgdGFrxbxlIHphcGlzYW5lIHVzdGF3aWVuaWEgKGFkYl9tb25pdG9yX2NvbmZpZy50eHQsIMWbY2llxbxraSBuYXJ6xJlkemksIGtvbWVuZHkgU2hpenVrdS9Qb3J0ZXIpP2ByYG5gcmBuVEFLID0gdXN1xYQgd3N6eXN0a28gY2HFgmtvd2ljaWVgcmBuTklFID0gemFjaG93YWogcGxpayBrb25maWd1cmFjamkgbmEgcHJ6eXN6xYJvxZvEhyINCiAgICAgICAgRG9uZSAgICAgICAgPSAiQURCIE1vbml0b3Igem9zdGHFgiBwb215xZtsbmllIG9kaW5zdGFsb3dhbnkuIg0KICAgIH0NCn0gZWxzZSB7DQogICAgQHsNCiAgICAgICAgVGl0bGUgICAgICAgPSAiQURCIE1vbml0b3IgdjIuNiBVbmluc3RhbGxlciINCiAgICAgICAgQ29uZmlybSAgICAgPSAiQXJlIHlvdSBzdXJlIHlvdSB3YW50IHRvIHVuaW5zdGFsbCBBREIgTW9uaXRvciBmcm9tOmByYG4kSW5zdGFsbERpcmByYG5gcmBuVGhpcyB3aWxsIHJlbW92ZSBTdGFydCBNZW51LCBEZXNrdG9wLCBTdGFydHVwIHNob3J0Y3V0cywgdGhlIHRvb2xzXCBmb2xkZXIsIGFuZCB0aGUgV2luZG93cyBBcHBzIGVudHJ5LiINCiAgICAgICAgS2VlcENmZyAgICAgPSAiRG8geW91IGFsc28gd2FudCB0byBkZWxldGUgc2F2ZWQgc2V0dGluZ3MgKGFkYl9tb25pdG9yX2NvbmZpZy50eHQsIHRvb2wgcGF0aHMsIFNoaXp1a3UvUG9ydGVyIGNvbW1hbmRzKT9gcmBuYHJgbllFUyA9IGRlbGV0ZSBldmVyeXRoaW5nIGNvbXBsZXRlbHlgcmBuTk8gPSBrZWVwIGNvbmZpZ3VyYXRpb24gZmlsZXMgZm9yIGZ1dHVyZSB1c2UiDQogICAgICAgIERvbmUgICAgICAgID0gIkFEQiBNb25pdG9yIGhhcyBiZWVuIHVuaW5zdGFsbGVkIHN1Y2Nlc3NmdWxseS4iDQogICAgfQ0KfQ0KDQokYW5zID0gW1N5c3RlbS5XaW5kb3dzLkZvcm1zLk1lc3NhZ2VCb3hdOjpTaG93KCRULkNvbmZpcm0sICRULlRpdGxlLCBbU3lzdGVtLldpbmRvd3MuRm9ybXMuTWVzc2FnZUJveEJ1dHRvbnNdOjpZZXNObywgW1N5c3RlbS5XaW5kb3dzLkZvcm1zLk1lc3NhZ2VCb3hJY29uXTo6UXVlc3Rpb24pDQppZiAoJGFucyAtbmUgW1N5c3RlbS5XaW5kb3dzLkZvcm1zLkRpYWxvZ1Jlc3VsdF06OlllcykgeyBleGl0IDAgfQ0KDQokZGVsQ2ZnID0gW1N5c3RlbS5XaW5kb3dzLkZvcm1zLk1lc3NhZ2VCb3hdOjpTaG93KCRULktlZXBDZmcsICRULlRpdGxlLCBbU3lzdGVtLldpbmRvd3MuRm9ybXMuTWVzc2FnZUJveEJ1dHRvbnNdOjpZZXNObywgW1N5c3RlbS5XaW5kb3dzLkZvcm1zLk1lc3NhZ2VCb3hJY29uXTo6UXVlc3Rpb24pDQokcmVtb3ZlQWxsID0gKCRkZWxDZmcgLWVxIFtTeXN0ZW0uV2luZG93cy5Gb3Jtcy5EaWFsb2dSZXN1bHRdOjpZZXMpDQoNCiMgMS4gU3RvcCBydW5uaW5nIEFEQiBNb25pdG9yICYgbG9jYWwgYWRiLmV4ZSBwcm9jZXNzZXMNCnRyeSB7DQogICAgJHByb2NzID0gR2V0LUNpbUluc3RhbmNlIFdpbjMyX1Byb2Nlc3MgLUZpbHRlciAiTmFtZSA9ICdwb3dlcnNoZWxsLmV4ZScgT1IgTmFtZSA9ICdwd3NoLmV4ZSciIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlDQogICAgZm9yZWFjaCAoJHAgaW4gJHByb2NzKSB7DQogICAgICAgIGlmICgkcC5Qcm9jZXNzSWQgLW5lICRQSUQgLWFuZCAkcC5Db21tYW5kTGluZSAtbWF0Y2ggJ2FkYl9tb25pdG9yLipcLnBzMScpIHsNCiAgICAgICAgICAgIHRyeSB7IFN0b3AtUHJvY2VzcyAtSWQgJHAuUHJvY2Vzc0lkIC1Gb3JjZSAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZSB9IGNhdGNoIHt9DQogICAgICAgIH0NCiAgICB9DQogICAgJGFkYlByb2NzID0gR2V0LUNpbUluc3RhbmNlIFdpbjMyX1Byb2Nlc3MgLUZpbHRlciAiTmFtZSA9ICdhZGIuZXhlJyIgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUNCiAgICBmb3JlYWNoICgkYXAgaW4gJGFkYlByb2NzKSB7DQogICAgICAgIGlmICgkYXAuRXhlY3V0YWJsZVBhdGggLWFuZCAkYXAuRXhlY3V0YWJsZVBhdGggLWxpa2UgIiRJbnN0YWxsRGlyKiIpIHsNCiAgICAgICAgICAgIHRyeSB7IFN0b3AtUHJvY2VzcyAtSWQgJGFwLlByb2Nlc3NJZCAtRm9yY2UgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUgfSBjYXRjaCB7fQ0KICAgICAgICB9DQogICAgfQ0KfSBjYXRjaCB7fQ0KU3RhcnQtU2xlZXAgLU1pbGxpc2Vjb25kcyA0MDANCg0KIyAyLiBSZW1vdmUgc2hvcnRjdXRzDQokc2hvcnRjdXRzID0gQCgNCiAgICAoSm9pbi1QYXRoIChbRW52aXJvbm1lbnRdOjpHZXRGb2xkZXJQYXRoKCJEZXNrdG9wIikpICJBREIgTW9uaXRvci5sbmsiKSwNCiAgICAoSm9pbi1QYXRoIChbRW52aXJvbm1lbnRdOjpHZXRGb2xkZXJQYXRoKCJTdGFydHVwIikpICJBREIgTW9uaXRvci5sbmsiKQ0KKQ0KZm9yZWFjaCAoJHNjIGluICRzaG9ydGN1dHMpIHsNCiAgICBpZiAoVGVzdC1QYXRoICRzYykgeyBSZW1vdmUtSXRlbSAkc2MgLUZvcmNlIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlIH0NCn0NCiRzdGFydE1lbnVEaXIgPSBKb2luLVBhdGggKFtFbnZpcm9ubWVudF06OkdldEZvbGRlclBhdGgoIlByb2dyYW1zIikpICJBREIgTW9uaXRvciINCmlmIChUZXN0LVBhdGggJHN0YXJ0TWVudURpcikgew0KICAgIFJlbW92ZS1JdGVtICRzdGFydE1lbnVEaXIgLVJlY3Vyc2UgLUZvcmNlIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlDQp9DQoNCiMgMy4gUmVtb3ZlIEhLQ1UgVW5pbnN0YWxsIHJlZ2lzdHJ5IGVudHJ5DQokcmVnUGF0aCA9ICJIS0NVOlxTb2Z0d2FyZVxNaWNyb3NvZnRcV2luZG93c1xDdXJyZW50VmVyc2lvblxVbmluc3RhbGxcQURCTW9uaXRvciINCmlmIChUZXN0LVBhdGggJHJlZ1BhdGgpIHsNCiAgICBSZW1vdmUtSXRlbSAkcmVnUGF0aCAtUmVjdXJzZSAtRm9yY2UgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUNCn0NCg0KIyA0LiBSZW1vdmUgYXBwbGljYXRpb24gZmlsZXMgKGtlZXAgc2VsZi1kZWxldGlvbiB1bnRpbCBhZnRlciBNZXNzYWdlQm94IGNsb3NlcykNCiRkZWxheWVkQ21kID0gJG51bGwNCmlmIChUZXN0LVBhdGggJEluc3RhbGxEaXIpIHsNCiAgICBpZiAoJHJlbW92ZUFsbCkgew0KICAgICAgICAkZGVsYXllZENtZCA9ICIvYyBwaW5nIC1uIDIgMTI3LjAuMC4xID5udWwgJiBybWRpciAvcyAvcSBgIiRJbnN0YWxsRGlyYCIiDQogICAgfSBlbHNlIHsNCiAgICAgICAgZm9yZWFjaCAoJGl0ZW0gaW4gQCgiYWRiX21vbml0b3IucHMxIiwgImljb25zIiwgInRvb2xzIiwgInBsYXRmb3JtLXRvb2xzIiwgIklOU1RSVUtDSkEudHh0IiwgIlJFQURNRV9FTi50eHQiLCAiU3RhcnRfQURCX01vbml0b3IuYmF0IikpIHsNCiAgICAgICAgICAgICRwID0gSm9pbi1QYXRoICRJbnN0YWxsRGlyICRpdGVtDQogICAgICAgICAgICBpZiAoVGVzdC1QYXRoICRwKSB7IFJlbW92ZS1JdGVtICRwIC1SZWN1cnNlIC1Gb3JjZSAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZSB9DQogICAgICAgIH0NCiAgICAgICAgJHNlbGZVbmluc3QgPSBKb2luLVBhdGggJEluc3RhbGxEaXIgIlVuaW5zdGFsbF9BREJfTW9uaXRvci5iYXQiDQogICAgICAgIGlmIChUZXN0LVBhdGggJHNlbGZVbmluc3QpIHsNCiAgICAgICAgICAgICRkZWxheWVkQ21kID0gIi9jIHBpbmcgLW4gMiAxMjcuMC4wLjEgPm51bCAmIGRlbCAvZiAvcSBgIiRzZWxmVW5pbnN0YCIiDQogICAgICAgIH0NCiAgICB9DQp9DQoNCltTeXN0ZW0uV2luZG93cy5Gb3Jtcy5NZXNzYWdlQm94XTo6U2hvdygkVC5Eb25lLCAkVC5UaXRsZSwgW1N5c3RlbS5XaW5kb3dzLkZvcm1zLk1lc3NhZ2VCb3hCdXR0b25zXTo6T0ssIFtTeXN0ZW0uV2luZG93cy5Gb3Jtcy5NZXNzYWdlQm94SWNvbl06OkluZm9ybWF0aW9uKSB8IE91dC1OdWxsDQoNCiMgU2NoZWR1bGUgZGVsYXllZCBjbGVhbnVwIEFGVEVSIHVzZXIgY2xvc2VzIE1lc3NhZ2VCb3ggc28gbm8gaGFuZGxlIGxvY2tzICRJbnN0YWxsRGlyDQppZiAoJGRlbGF5ZWRDbWQpIHsNCiAgICBTdGFydC1Qcm9jZXNzICJjbWQuZXhlIiAtV29ya2luZ0RpcmVjdG9yeSAkZW52OlRFTVAgLUFyZ3VtZW50TGlzdCAkZGVsYXllZENtZCAtV2luZG93U3R5bGUgSGlkZGVuDQp9DQo="
 $ShortcutIcoBase64   = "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"
-$ReadmeToolsBase64   = "77u/PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0NCiAgQURCIE1PTklUT1IgdjIuNiDigJQgRk9MREVSIE5BUlrEmERaSSAvIFRPT0xTIEZPTERFUiAodG9vbHNcKQ0KPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0NCg0KW1BMXSBKYWsgZHppYcWCYSBmb2xkZXIgdG9vbHNcPw0KLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0NCkFEQiBNb25pdG9yIGF1dG9tYXR5Y3puaWUgd3lrcnl3YSBuYXJ6xJlkemlhIHVtaWVzemN6b25lIHR1dGFqDQoocHJpb3J5dGV0b3dvIHByemVkIHN5c3RlbW93eW0gUEFUSCwgZHppxJlraSBjemVtdSBkemlhxYJhIHcgMTAwJQ0Kc2Ftb2R6aWVsbmllIHLDs3duaWXFvCB6IHBlbmRyaXZlJ2EgdyB0cnliaWUgUG9ydGFibGUpOg0KDQogIHRvb2xzXGFkYlwgICAgICAtPiBhZGIuZXhlICsgQWRiV2luQXBpLmRsbCwgQWRiV2luVXNiQXBpLmRsbCwNCiAgICAgICAgICAgICAgICAgICAgIGxpYndpbnB0aHJlYWQtMS5kbGwgKG9yYXogb3Bjam9uYWxuaWUgZmFzdGJvb3QuZXhlKQ0KICB0b29sc1xzY3JjcHlcICAgLT4gc2NyY3B5LmV4ZSArIHNjcmNweS1zZXJ2ZXIgKyBTREwyLmRsbCwNCiAgICAgICAgICAgICAgICAgICAgIGF2Y29kZWMvYXZmb3JtYXQvYXZ1dGlsL3N3cmVzYW1wbGUvc3dzY2FsZSBETExzLA0KICAgICAgICAgICAgICAgICAgICAgbGlidXNiLTEuMC5kbGwNCiAgdG9vbHNcZmZtcGVnXCAgIC0+IGZmbXBlZy5leGUgKCsgb3Bjam9uYWxuaWUgZmZwcm9iZS5leGUgb3JheiBETEwsDQogICAgICAgICAgICAgICAgICAgICBqZcWbbGkgdcW8eXdhc3ogd2Vyc2ppIHNoYXJlZCkNCg0KRGxhY3plZ28gb3NvYm5lIHBvZGZvbGRlcnk/DQpzY3JjcHkgaSBmZm1wZWcga29yenlzdGFqxIUgeiB3xYJhc255Y2ggYmlibGlvdGVrIGF2Y29kZWMvYXZmb3JtYXQvYXZ1dGlsDQp3IHLDs8W8bnljaCB3ZXJzamFjaC4gT3NvYm5lIHBvZGZvbGRlcnkgemFwb2JpZWdhasSFIGtvbmZsaWt0b20gRExMLCBhDQpBREIgTW9uaXRvciBhdXRvbWF0eWN6bmllIHByemVrYXp1amUgem1pZW5uxIUgQURCIGRvIHNjcmNweSBvcmF6IGRvZGFqZQ0Kd3N6eXN0a2llIHBvZGZvbGRlcnkgdG9vbHNcIGRvIFBBVEggdyBrb25zb2xpIEFEQiAoQ01EKS4NCg0KDQpbRU5dIEhvdyBkb2VzIHRoZSB0b29sc1wgZm9sZGVyIHdvcms/DQotLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLQ0KQURCIE1vbml0b3IgYXV0b21hdGljYWxseSBkZXRlY3RzIHRvb2xzIHBsYWNlZCBoZXJlICh3aXRoIGhpZ2hlcg0KcHJpb3JpdHkgdGhhbiB0aGUgc3lzdGVtIFBBVEgsIG1ha2luZyBib3RoIHN0YW5kYXJkIGFuZCBQb3J0YWJsZSBVU0INCnNldHVwcyBjb21wbGV0ZWx5IHNlbGYtY29udGFpbmVkKToNCg0KICB0b29sc1xhZGJcICAgICAgLT4gYWRiLmV4ZSArIEFkYldpbkFwaS5kbGwsIEFkYldpblVzYkFwaS5kbGwsDQogICAgICAgICAgICAgICAgICAgICBsaWJ3aW5wdGhyZWFkLTEuZGxsIChhbmQgb3B0aW9uYWwgZmFzdGJvb3QuZXhlKQ0KICB0b29sc1xzY3JjcHlcICAgLT4gc2NyY3B5LmV4ZSArIHNjcmNweS1zZXJ2ZXIgKyBTREwyLmRsbCwNCiAgICAgICAgICAgICAgICAgICAgIGF2Y29kZWMvYXZmb3JtYXQvYXZ1dGlsL3N3cmVzYW1wbGUvc3dzY2FsZSBETExzLA0KICAgICAgICAgICAgICAgICAgICAgbGlidXNiLTEuMC5kbGwNCiAgdG9vbHNcZmZtcGVnXCAgIC0+IGZmbXBlZy5leGUgKCsgb3B0aW9uYWwgZmZwcm9iZS5leGUgYW5kIERMTHMNCiAgICAgICAgICAgICAgICAgICAgIGlmIHVzaW5nIGEgc2hhcmVkIEZGbXBlZyBidWlsZCkNCg0KV2h5IHNlcGFyYXRlIHN1YmZvbGRlcnM/DQpzY3JjcHkgYW5kIGZmbXBlZyBvZnRlbiBzaGlwIGRpZmZlcmVudCB2ZXJzaW9ucyBvZiBhdmNvZGVjL2F2Zm9ybWF0Lw0KYXZ1dGlsIERMTHMuIFNlcGFyYXRlIHN1YmZvbGRlcnMgcHJldmVudCBETEwgY29uZmxpY3RzLCB3aGlsZSBBREINCk1vbml0b3IgYXV0b21hdGljYWxseSBwYXNzZXMgdGhlIEFEQiBlbnYgdmFyaWFibGUgdG8gc2NyY3B5IGFuZCBhZGRzDQphbGwgdG9vbHNcIHN1YmZvbGRlcnMgdG8gUEFUSCB3aGVuIG9wZW5pbmcgdGhlIEFEQiBDb25zb2xlIChDTUQpLg0K"
+$ReadmeToolsBase64   = "77u/PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0NCiAgQURCIE1PTklUT1IgdjIuNiDigJQgRk9MREVSIE5BUlrEmERaSSAvIFRPT0xTIEZPTERFUiAodG9vbHNcKQ0KPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0NCg0KW1BMXSBKYWsgZHppYcWCYSBmb2xkZXIgdG9vbHNcPw0KLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0NCkFEQiBNb25pdG9yIGF1dG9tYXR5Y3puaWUgd3lrcnl3YSBuYXJ6xJlkemlhIHVtaWVzemN6b25lIHR1dGFqDQoocHJpb3J5dGV0b3dvIHByemVkIHN5c3RlbW93eW0gUEFUSCwgZHppxJlraSBjemVtdSBkemlhxYJhIHcgMTAwJQ0Kc2Ftb2R6aWVsbmllIHLDs3duaWXFvCB6IHBlbmRyaXZlJ2EgdyB0cnliaWUgUG9ydGFibGUpOg0KDQogIHRvb2xzXGFkYlwgICAgICAtPiBKRURZTkEsIG5ham5vd3N6YSBrb3BpYSBhZGIuZXhlICgrIEFkYldpbkFwaS5kbGwsDQogICAgICAgICAgICAgICAgICAgICBBZGJXaW5Vc2JBcGkuZGxsLCBsaWJ3aW5wdGhyZWFkLTEuZGxsLCBmYXN0Ym9vdC5leGUpLg0KICAgICAgICAgICAgICAgICAgICAgSW5zdGFsYXRvciBwb3LDs3dudWplIHdlcnNqZSAoYWRiIHZlcnNpb24pIG1pxJlkenkNCiAgICAgICAgICAgICAgICAgICAgIHdza2F6YW55bS9wb2JyYW55bSBhZGIuZXhlIGEgYWRiLmV4ZSB6IHBhY3praSBzY3JjcHkNCiAgICAgICAgICAgICAgICAgICAgIGkga29waXVqZSB0dXRhaiB3ecWCxIVjem5pZSBuYWpub3dzesSFIHdlcnNqxJkuDQogIHRvb2xzXHNjcmNweVwgICAtPiBzY3JjcHkuZXhlICsgc2NyY3B5LXNlcnZlciArIFNETDIuZGxsICsgYmlibGlvdGVraQ0KICAgICAgICAgICAgICAgICAgICAgYXZjb2RlYy9hdmZvcm1hdC9hdnV0aWwvc3dyZXNhbXBsZS9zd3NjYWxlICsgbGlidXNiDQogICAgICAgICAgICAgICAgICAgICAoQkVaIGR1cGxpa2F0dSBhZGIuZXhlISkgb3JheiBzY3JjcHlfcnVuLmJhdCBkbw0KICAgICAgICAgICAgICAgICAgICAgcsSZY3puZWdvIHVydWNoYW1pYW5pYSBzY3JjcHkgemUgd3Nww7NsbnltIHRvb2xzXGFkYlxhZGIuZXhlLg0KICB0b29sc1xmZm1wZWdcICAgLT4gZmZtcGVnLmV4ZSAoKyBvcGNqb25hbG5pZSBmZnByb2JlLmV4ZSBvcmF6IERMTCwNCiAgICAgICAgICAgICAgICAgICAgIGplxZtsaSB1xbx5d2FzeiB3ZXJzamkgc2hhcmVkKS4NCg0KRGxhY3plZ28gamVkbm8gYWRiLmV4ZSBpIG9zb2JuZSBwb2Rmb2xkZXJ5Pw0KKiBKZWRubyBhZGIuZXhlIGVsaW1pbnVqZSBixYLEmWR5ICJhZGIgc2VydmVyIHZlcnNpb24gZG9lc24ndCBtYXRjaCINCiAgaSB6cnl3YW5pZSBwb8WCxIVjemXFhCBBREIgV2ktRmkgLyBsb2djYXQgcHJ6eSB1cnVjaGFtaWFuaXUgc2NyY3B5Lg0KKiBPc29ibmUgcG9kZm9sZGVyeSBzY3JjcHlcIGkgZmZtcGVnXCB6YXBvYmllZ2FqxIUga29uZmxpa3RvbSB3ZXJzamkNCiAgYmlibGlvdGVrIERMTCAoYXZjb2RlYy9hdmZvcm1hdC9hdnV0aWwpLg0KKiBBREIgTW9uaXRvciBhdXRvbWF0eWN6bmllIHByemVrYXp1amUgem1pZW5uxIUgQURCIGRvIHNjcmNweSBvcmF6DQogIGRvZGFqZSB3c3p5c3RraWUgcG9kZm9sZGVyeSB0b29sc1wgZG8gUEFUSCB3IGtvbnNvbGkgQURCIChDTUQpLg0KDQoNCltFTl0gSG93IGRvZXMgdGhlIHRvb2xzXCBmb2xkZXIgd29yaz8NCi0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tDQpBREIgTW9uaXRvciBhdXRvbWF0aWNhbGx5IGRldGVjdHMgdG9vbHMgcGxhY2VkIGhlcmUgKHdpdGggaGlnaGVyDQpwcmlvcml0eSB0aGFuIHRoZSBzeXN0ZW0gUEFUSCwgbWFraW5nIGJvdGggc3RhbmRhcmQgYW5kIFBvcnRhYmxlIFVTQg0Kc2V0dXBzIGNvbXBsZXRlbHkgc2VsZi1jb250YWluZWQpOg0KDQogIHRvb2xzXGFkYlwgICAgICAtPiBTSU5HTEUgbmV3ZXN0IGFkYi5leGUgKCsgQWRiV2luQXBpLmRsbCwNCiAgICAgICAgICAgICAgICAgICAgIEFkYldpblVzYkFwaS5kbGwsIGxpYndpbnB0aHJlYWQtMS5kbGwsIGZhc3Rib290LmV4ZSkuDQogICAgICAgICAgICAgICAgICAgICBUaGUgaW5zdGFsbGVyIGNvbXBhcmVzIHZlcnNpb25zIChhZGIgdmVyc2lvbikgYmV0d2Vlbg0KICAgICAgICAgICAgICAgICAgICAgc2VsZWN0ZWQvZG93bmxvYWRlZCBhZGIuZXhlIGFuZCBzY3JjcHkncyBidW5kbGVkIGFkYi5leGUNCiAgICAgICAgICAgICAgICAgICAgIGFuZCBrZWVwcyBvbmx5IHRoZSBuZXdlc3QgdmVyc2lvbiBoZXJlLg0KICB0b29sc1xzY3JjcHlcICAgLT4gc2NyY3B5LmV4ZSArIHNjcmNweS1zZXJ2ZXIgKyBTREwyLmRsbCArIGF2Y29kZWMgLw0KICAgICAgICAgICAgICAgICAgICAgYXZmb3JtYXQgLyBhdnV0aWwgLyBzd3Jlc2FtcGxlIC8gc3dzY2FsZSAvIGxpYnVzYiBETExzDQogICAgICAgICAgICAgICAgICAgICAoTk8gZHVwbGljYXRlIGFkYi5leGUhKSBwbHVzIHNjcmNweV9ydW4uYmF0IGZvciBtYW51YWwNCiAgICAgICAgICAgICAgICAgICAgIGxhdW5jaGVzIHVzaW5nIHRoZSBzaGFyZWQgdG9vbHNcYWRiXGFkYi5leGUuDQogIHRvb2xzXGZmbXBlZ1wgICAtPiBmZm1wZWcuZXhlICgrIG9wdGlvbmFsIGZmcHJvYmUuZXhlIGFuZCBETExzDQogICAgICAgICAgICAgICAgICAgICBpZiB1c2luZyBhIHNoYXJlZCBGRm1wZWcgYnVpbGQpLg0KDQpXaHkgYSBzaW5nbGUgYWRiLmV4ZSBhbmQgc2VwYXJhdGUgc3ViZm9sZGVycz8NCiogQSBzaW5nbGUgYWRiLmV4ZSBlbGltaW5hdGVzICJhZGIgc2VydmVyIHZlcnNpb24gZG9lc24ndCBtYXRjaCIgZXJyb3JzDQogIGFuZCBwcmV2ZW50cyBBREIgV2ktRmkgLyBsb2djYXQgZHJvcHMgd2hlbiBsYXVuY2hpbmcgc2NyY3B5Lg0KKiBTZXBhcmF0ZSBzY3JjcHlcIGFuZCBmZm1wZWdcIHN1YmZvbGRlcnMgcHJldmVudCBETEwgdmVyc2lvbiBjb25mbGljdHMNCiAgKGF2Y29kZWMvYXZmb3JtYXQvYXZ1dGlsKS4NCiogQURCIE1vbml0b3IgYXV0b21hdGljYWxseSBwYXNzZXMgdGhlIEFEQiBlbnYgdmFyaWFibGUgdG8gc2NyY3B5IGFuZA0KICBhZGRzIGFsbCB0b29sc1wgc3ViZm9sZGVycyB0byBQQVRIIHdoZW4gb3BlbmluZyB0aGUgQURCIENvbnNvbGUgKENNRCkuDQo="
 
 $uiLang = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName.ToUpper()
 $script:Lang = if ($uiLang -eq "PL") { "PL" } else { "EN" }
@@ -66,6 +66,9 @@ $script:S = @{
         ScrcpyServerWarn   = "Uwaga: obok scrcpy.exe nie znaleziono pliku 'scrcpy-server' — skopiuj go do tools\scrcpy\, inaczej scrcpy nie uruchomi się."
         SummaryToolsHdr    = "`r`n`r`nSkonfigurowane narzędzia w tools\:"
         SummaryFilesFmt    = "{0} ({1} plik/ów)"
+        SummaryAdbFmt      = "{0} ({1} plik/ów, ADB v{2})"
+        SummaryAdbDedup    = "  - Wybrano najnowszą wersję ADB (v{0}) spośród {1} źródeł — bez duplikatu w tools\scrcpy\"
+        StatusCompareAdb   = "Porównywanie wersji adb.exe (wybór najnowszej)..."
         SuccessMsgStd      = "ADB Monitor v2.6 został pomyślnie zainstalowany w:`r`n{0}{1}`r`n`r`nIkona programu pojawi się w zasobniku systemowym (prawy dolny róg paska zadań)."
         SuccessMsgPort     = "Wersja przenośna (Portable) ADB Monitor v2.6 została utworzona w:`r`n{0}{1}`r`n`r`n• Aby uruchomić program na dowolnym komputerze Windows (niezależnie od litery dysku pendrive'a), kliknij: Start_ADB_Monitor.bat`r`n• Ustawienia oraz folder tools\ zapisują się wewnątrz tego folderu z relatywnymi ścieżkami.`r`n• System Windows nie został zmodyfikowany (brak skrótów i wpisów rejestru)."
         ErrMsg             = "Wystąpił błąd podczas instalacji:`r`n{0}"
@@ -116,6 +119,9 @@ $script:S = @{
         ScrcpyServerWarn   = "Note: 'scrcpy-server' was not found next to scrcpy.exe — copy it into tools\scrcpy\ or scrcpy will fail to start."
         SummaryToolsHdr    = "`r`n`r`nConfigured tools in tools\:"
         SummaryFilesFmt    = "{0} ({1} file(s))"
+        SummaryAdbFmt      = "{0} ({1} file(s), ADB v{2})"
+        SummaryAdbDedup    = "  - Selected newest ADB (v{0}) from {1} sources — no duplicate in tools\scrcpy\"
+        StatusCompareAdb   = "Comparing adb.exe versions (picking newest)..."
         SuccessMsgStd      = "ADB Monitor v2.6 has been installed successfully to:`r`n{0}{1}`r`n`r`nThe app icon will appear in the Windows system tray (bottom-right taskbar)."
         SuccessMsgPort     = "Portable ADB Monitor v2.6 has been created in:`r`n{0}{1}`r`n`r`n• To launch on any Windows PC (regardless of USB drive letter), double-click: Start_ADB_Monitor.bat`r`n• Settings and the tools\ folder stay inside this folder with relative paths.`r`n• No Windows shortcuts or registry entries were modified."
         ErrMsg             = "An error occurred during installation:`r`n{0}"
@@ -235,6 +241,127 @@ function Stop-AdbInDirectory([string]$dirPath) {
     Start-Sleep -Milliseconds 300
 }
 
+function Get-AdbExeVersion([string]$adbExe) {
+    $fallback = @{
+        Valid     = $false
+        Path      = $adbExe
+        Display   = "?"
+        Primary   = [version]"0.0.0.0"
+        Build     = [long]0
+        BridgeVer = [version]"0.0.0.0"
+        MTime     = [DateTime]::MinValue
+    }
+    if (-not $adbExe -or -not (Test-Path $adbExe)) { return $fallback }
+    try { $fallback.MTime = (Get-Item $adbExe).LastWriteTimeUtc } catch {}
+
+    $p = $null
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $adbExe
+        $psi.Arguments = "version"
+        $psi.WorkingDirectory = Split-Path -Parent $adbExe
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit(3500)) {
+            try { $p.Kill() } catch {}
+            return $fallback
+        }
+        $txt = ($outTask.Result + "`n" + $errTask.Result)
+        $primary = [version]"0.0.0.0"
+        $build   = [long]0
+        $bridge  = [version]"0.0.0.0"
+        $disp    = ""
+
+        if ($txt -match '(?m)^\s*Version\s+(\d+(?:\.\d+)+)(?:-(\d+))?') {
+            $verStr = $matches[1]
+            $parts = @($verStr.Split('.'))
+            while ($parts.Count -lt 4) { $parts += "0" }
+            try { $primary = [version](($parts[0..3]) -join '.') } catch {}
+            if ($matches[2]) {
+                $bNum = [long]0
+                if ([long]::TryParse($matches[2], [ref]$bNum)) { $build = $bNum }
+                $disp = "$verStr-$($matches[2])"
+            } else {
+                $disp = $verStr
+            }
+        }
+        if ($txt -match 'Android Debug Bridge version\s+(\d+(?:\.\d+)+)') {
+            $bStr = $matches[1]
+            $bParts = @($bStr.Split('.'))
+            while ($bParts.Count -lt 4) { $bParts += "0" }
+            try { $bridge = [version](($bParts[0..3]) -join '.') } catch {}
+            if (-not $disp) { $disp = $bStr }
+        }
+
+        if ($disp) {
+            return @{
+                Valid     = $true
+                Path      = $adbExe
+                Display   = $disp
+                Primary   = $primary
+                Build     = $build
+                BridgeVer = $bridge
+                MTime     = $fallback.MTime
+            }
+        }
+    } catch {}
+    finally {
+        if ($p) { try { $p.Dispose() } catch {} }
+    }
+    return $fallback
+}
+
+function Select-NewestAdb([string[]]$candidates) {
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $infos = New-Object System.Collections.Generic.List[object]
+
+    foreach ($c in $candidates) {
+        if (-not $c -or -not (Test-Path $c)) { continue }
+        $full = [System.IO.Path]::GetFullPath($c)
+        if ($seen.Add($full)) {
+            $infos.Add((Get-AdbExeVersion $full))
+        }
+    }
+    if ($infos.Count -eq 0) { return $null }
+    if ($infos.Count -eq 1) {
+        $one = $infos[0]
+        return @{ Path = $one.Path; VersionDisplay = $one.Display; CandidateCount = 1 }
+    }
+
+    $best = $infos[0]
+    for ($i = 1; $i -lt $infos.Count; $i++) {
+        $cur = $infos[$i]
+        $isBetter = $false
+        if ($cur.Valid -and -not $best.Valid) {
+            $isBetter = $true
+        } elseif ($cur.Valid -eq $best.Valid) {
+            $cmpP = $cur.Primary.CompareTo($best.Primary)
+            if ($cmpP -gt 0) {
+                $isBetter = $true
+            } elseif ($cmpP -eq 0) {
+                if ($cur.Build -gt $best.Build) {
+                    $isBetter = $true
+                } elseif ($cur.Build -eq $best.Build) {
+                    $cmpB = $cur.BridgeVer.CompareTo($best.BridgeVer)
+                    if ($cmpB -gt 0) {
+                        $isBetter = $true
+                    } elseif ($cmpB -eq 0 -and $cur.MTime -gt $best.MTime) {
+                        $isBetter = $true
+                    }
+                }
+            }
+        }
+        if ($isBetter) { $best = $cur }
+    }
+
+    return @{ Path = $best.Path; VersionDisplay = $best.Display; CandidateCount = $infos.Count }
+}
+
 function Copy-ToolSelective([string]$kind, [string]$srcExe, [string]$dstFolder) {
     if (-not $srcExe -or -not (Test-Path $srcExe)) { return @{ ExePath = ""; Count = 0; Warn = "" } }
     $srcDir = Split-Path -Parent $srcExe
@@ -251,8 +378,7 @@ function Copy-ToolSelective([string]$kind, [string]$srcExe, [string]$dstFolder) 
                 "avcodec-*.dll", "avdevice-*.dll", "avfilter-*.dll", "avformat-*.dll", "avutil-*.dll",
                 "swresample-*.dll", "swscale-*.dll", "postproc-*.dll",
                 "libusb-1.0.dll", "libusb*.dll", "libwinpthread*.dll",
-                "libgcc_s_*.dll", "libstdc++-*.dll", "iconv*.dll", "zlib*.dll",
-                "AdbWinApi.dll", "AdbWinUsbApi.dll", "adb.exe"
+                "libgcc_s_*.dll", "libstdc++-*.dll", "iconv*.dll", "zlib*.dll"
             )
         }
         "ffmpeg" {
@@ -771,15 +897,15 @@ $btnInstall.Add_Click({
         $toolsSummary = New-Object System.Collections.Generic.List[string]
         $extraWarnings = New-Object System.Collections.Generic.List[string]
 
-        # 3A. ADB
-        $finalAdb = ""
-        $enteredAdb = if (Test-IsPlaceholderText $tbAdb.Text) { "" } else { $tbAdb.Text.Trim() }
-        if ($enteredAdb -and (Test-Path $enteredAdb)) { $finalAdb = $enteredAdb }
+        # 3A. Gather all ADB candidates (downloaded Google Platform-Tools, user-selected adb.exe, scrcpy's bundled adb.exe)
+        $enteredAdb    = if (Test-IsPlaceholderText $tbAdb.Text)    { "" } else { $tbAdb.Text.Trim() }
+        $enteredScrcpy = if (Test-IsPlaceholderText $tbScrcpy.Text) { "" } else { $tbScrcpy.Text.Trim() }
+        $adbCandidates = New-Object System.Collections.Generic.List[string]
+        $extTmp = Join-Path $env:TEMP "adb_monitor_platform_tools_ext"
 
         if ($chkDlAdb.Checked) {
             Set-Step (L "StatusDlAdb") 38
             $zipTmp = Join-Path $env:TEMP "adb_monitor_platform_tools.zip"
-            $extTmp = Join-Path $env:TEMP "adb_monitor_platform_tools_ext"
             try {
                 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
                 $wc = New-Object System.Net.WebClient
@@ -787,50 +913,80 @@ $btnInstall.Add_Click({
                     $wc.DownloadFile("https://dl.google.com/android/repository/platform-tools-latest-windows.zip", $zipTmp)
                 } finally { $wc.Dispose() }
 
-                Set-Step (L "StatusExtractAdb") 54
+                Set-Step (L "StatusExtractAdb") 50
                 if (Test-Path $extTmp) { Remove-Item $extTmp -Recurse -Force -ErrorAction SilentlyContinue }
                 Expand-Archive -Path $zipTmp -DestinationPath $extTmp -Force
                 Remove-Item $zipTmp -Force -ErrorAction SilentlyContinue
 
                 $dlAdbExe = Join-Path $extTmp "platform-tools\adb.exe"
-                if (Test-Path $dlAdbExe) {
-                    $adbDst = Join-Path $toolsRoot "adb"
-                    Stop-AdbInDirectory $adbDst
-                    Stop-AdbInDirectory (Join-Path $installDir "platform-tools")
-                    $cpAdb = Copy-ToolSelective "adb" $dlAdbExe $adbDst
-                    if ($cpAdb.ExePath) {
-                        $finalAdb = $cpAdb.ExePath
-                        $toolsSummary.Add("  - " + (L "SummaryFilesFmt" @("tools\adb\", $cpAdb.Count)))
-                    }
-                }
-                Remove-Item $extTmp -Recurse -Force -ErrorAction SilentlyContinue
+                if (Test-Path $dlAdbExe) { $adbCandidates.Add($dlAdbExe) }
             } catch {
                 [System.Windows.Forms.MessageBox]::Show((L "DlError" @($_.Exception.Message)), (L "Title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
             }
-        } elseif ($copyToTools -and $finalAdb) {
-            Set-Step (L "StatusCopyTools" @("adb")) 54
+        }
+
+        if ($enteredAdb -and (Test-Path $enteredAdb)) {
+            $adbCandidates.Add($enteredAdb)
+        }
+        if ($enteredScrcpy -and (Test-Path $enteredScrcpy)) {
+            $scrcpyBundledAdb = Join-Path (Split-Path -Parent $enteredScrcpy) "adb.exe"
+            if (Test-Path $scrcpyBundledAdb) { $adbCandidates.Add($scrcpyBundledAdb) }
+        }
+        $existingToolsAdb = Join-Path $toolsRoot "adb\adb.exe"
+        if (Test-Path $existingToolsAdb) { $adbCandidates.Add($existingToolsAdb) }
+
+        # Compare versions via `adb version` and pick the single newest adb.exe
+        $finalAdb = ""
+        $bestAdb  = $null
+        if ($adbCandidates.Count -gt 0) {
+            Set-Step (L "StatusCompareAdb") 56
+            $bestAdb = Select-NewestAdb @($adbCandidates)
+            if ($bestAdb -and $bestAdb.Path) {
+                $finalAdb = $bestAdb.Path
+            }
+        }
+
+        if ($finalAdb -and ($copyToTools -or $chkDlAdb.Checked)) {
+            Set-Step (L "StatusCopyTools" @("adb")) 62
             $adbDst = Join-Path $toolsRoot "adb"
             Stop-AdbInDirectory $adbDst
+            Stop-AdbInDirectory (Join-Path $installDir "platform-tools")
             $cpAdb = Copy-ToolSelective "adb" $finalAdb $adbDst
             if ($cpAdb.ExePath) {
                 $finalAdb = $cpAdb.ExePath
-                $toolsSummary.Add("  - " + (L "SummaryFilesFmt" @("tools\adb\", $cpAdb.Count)))
+                if ($bestAdb -and $bestAdb.VersionDisplay -and $bestAdb.VersionDisplay -ne "?") {
+                    $toolsSummary.Add("  - " + (L "SummaryAdbFmt" @("tools\adb\", $cpAdb.Count, $bestAdb.VersionDisplay)))
+                    if ($bestAdb.CandidateCount -gt 1) {
+                        $toolsSummary.Add((L "SummaryAdbDedup" @($bestAdb.VersionDisplay, $bestAdb.CandidateCount)))
+                    }
+                } else {
+                    $toolsSummary.Add("  - " + (L "SummaryFilesFmt" @("tools\adb\", $cpAdb.Count)))
+                }
             }
         }
+        if (Test-Path $extTmp) { Remove-Item $extTmp -Recurse -Force -ErrorAction SilentlyContinue }
         Save-ToolPathFile $installDir "adb_path.txt" $finalAdb
 
-        # 3B. scrcpy (optional)
+        # 3B. scrcpy (optional — copied WITHOUT duplicate adb.exe + creates scrcpy_run.bat)
         $finalScrcpy = ""
-        $enteredScrcpy = if (Test-IsPlaceholderText $tbScrcpy.Text) { "" } else { $tbScrcpy.Text.Trim() }
         if ($enteredScrcpy -and (Test-Path $enteredScrcpy)) { $finalScrcpy = $enteredScrcpy }
         if ($finalScrcpy) {
             if ($copyToTools) {
-                Set-Step (L "StatusCopyTools" @("scrcpy")) 66
+                Set-Step (L "StatusCopyTools" @("scrcpy")) 70
                 $scDst = Join-Path $toolsRoot "scrcpy"
+                Stop-AdbInDirectory $scDst
+                # Clean any legacy duplicate adb.exe / AdbWin*.dll from tools\scrcpy\
+                foreach ($dupAdb in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
+                    $dpOld = Join-Path $scDst $dupAdb
+                    if (Test-Path $dpOld) { Remove-Item $dpOld -Force -ErrorAction SilentlyContinue }
+                }
                 $cpSc = Copy-ToolSelective "scrcpy" $finalScrcpy $scDst
                 if ($cpSc.ExePath) {
                     $finalScrcpy = $cpSc.ExePath
-                    $toolsSummary.Add("  - " + (L "SummaryFilesFmt" @("tools\scrcpy\", $cpSc.Count)))
+                    # Create scrcpy_run.bat helper so manual double-click uses shared tools\adb\adb.exe
+                    $scRunBat = "@echo off`r`nsetlocal`r`nif exist `"%~dp0..\adb\adb.exe`" set `"ADB=%~dp0..\adb\adb.exe`"`r`nstart `"`" /D `"%~dp0`" `"%~dp0scrcpy.exe`" %*`r`nexit /b 0`r`n"
+                    [System.IO.File]::WriteAllText((Join-Path $scDst "scrcpy_run.bat"), $scRunBat, (New-Object System.Text.UTF8Encoding($false)))
+                    $toolsSummary.Add("  - " + (L "SummaryFilesFmt" @("tools\scrcpy\", ($cpSc.Count + 1))))
                 }
                 if ($cpSc.Warn) { $extraWarnings.Add($cpSc.Warn) }
             }

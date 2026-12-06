@@ -63,7 +63,9 @@ B) External Windows tools:
       Screen mirroring and unlimited-duration scrcpy recording.
       * Download: https://github.com/Genymobile/scrcpy/releases
       * Pick in the installer (auto-copies scrcpy.exe + scrcpy-server
-        + required DLLs to tools\scrcpy\) or via Settings.
+        + required DLLs + scrcpy_run.bat to tools\scrcpy\ without a
+        duplicate adb.exe — the installer compares 'adb version' and
+        keeps a single newest copy in tools\adb\).
 
    4. FFmpeg (ffmpeg.exe) - [OPTIONAL]
       Convert screen recordings (MP4 -> smaller MP4 / animated GIF / MP3).
