@@ -38,6 +38,10 @@ A) Pliki w paczce ADB_Monitor_v2.6_Installer.zip:
      * usb-disconnected-256.ico   (czerwona - wykryto USB, brak ADB)
      Uwaga: wszystkie 4 ikony są też wbudowane w adb_monitor.ps1, więc
      skrypt działa z nimi również jako pojedynczy plik przenośny.
+   - tools\                     [OPCJONALNY - folder narzędzi]
+     Dedykowany katalog na narzędzia zewnętrzne w osobnych podfolderach
+     (tools\adb\, tools\scrcpy\, tools\ffmpeg\ — bez konfliktów DLL).
+     Instalator potrafi sam skopiować tu tylko wymagane pliki .exe/.dll!
    - INSTRUKCJA.txt             - Ten plik (instrukcja PL).
    - README_EN.txt              - Instrukcja po angielsku (EN).
 
@@ -56,10 +60,15 @@ B) Zewnętrzne narzędzia Windows:
       (Windows 10/11 często instaluje je automatycznie przez Windows Update).
 
    3. scrcpy (scrcpy.exe) - [OPCJONALNE]
-      Potrzebne tylko do podglądu/sterowania ekranem telefonu i
-      nagrywania przez scrcpy.
+      Podgląd/sterowanie ekranem telefonu i nagrywanie przez scrcpy.
       * Pobieranie: https://github.com/Genymobile/scrcpy/releases
-      * Ścieżkę wskażesz w: Ustawienia -> Zmień ścieżkę scrcpy.exe.
+      * Wskaż w instalatorze (skopiowany zostanie scrcpy.exe +
+        scrcpy-server + wymagane DLL do tools\scrcpy\) lub w Ustawieniach.
+
+   4. FFmpeg (ffmpeg.exe) - [OPCJONALNE]
+      Konwersja nagrań ekranu (MP4 -> lekki MP4 / animowany GIF / MP3).
+      * Pobieranie: https://www.gyan.dev/ffmpeg/builds/ lub github.com/BtbN/FFmpeg-Builds
+      * Wskaż w instalatorze (kopiowany do tools\ffmpeg\) lub w Ustawieniach.
 
 C) Pliki i foldery tworzone automatycznie podczas pracy:
    - adb_path.txt / scrcpy_path.txt : zapamiętane ścieżki do narzędzi.
@@ -160,6 +169,9 @@ Odinstalowanie:
     * Nagrywaj ekran telefonu (MP4, do 3 min)
       Przycisk Start/Stop — nagrywa ekran telefonu, po zatrzymaniu
       pobiera gotowy plik MP4 na Pulpit i usuwa plik tymczasowy z telefonu.
+    * Konwertuj wideo (ffmpeg: GIF / lekki MP4 / MP3)...  (NOWOŚĆ w v2.6)
+      Przekształca nagrania z telefonu na skompresowany MP4 (720p),
+      animowany GIF (podgląd na GitHub/Discord) lub ścieżkę audio MP3.
 
   [ADB po Wi-Fi]
     * Połącz przez Wi-Fi (z kabla USB)
@@ -250,7 +262,8 @@ Odinstalowanie:
       Sprawdza najnowsze wydania w https://github.com/odyn1982/ADB-MONITOR
       i potrafi AUTOMATYCZNIE pobrać paczkę ZIP, podmienić pliki programu
       (z zachowaniem ustawień i platform-tools) oraz zrestartować aplikację!
-    * Zmień ścieżkę adb.exe / Zmień ścieżkę scrcpy.exe.
+    * Zmień ścieżkę adb.exe / scrcpy.exe / ffmpeg.exe
+    * Otwórz folder narzędzi (tools\).
 
 
 7. ROZWIĄZYWANIE PROBLEMÓW

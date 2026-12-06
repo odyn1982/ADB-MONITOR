@@ -38,6 +38,10 @@ A) Files included in ADB_Monitor_v2.6_Installer.zip:
      * usb-disconnected-256.ico   (red    - USB detected, no ADB)
      Note: all 4 icons are also embedded inside adb_monitor.ps1 so
      portable single-file usage works out of the box.
+   - tools\                     [OPTIONAL - External tools folder]
+     Dedicated directory for bundled tools in isolated subfolders
+     (tools\adb\, tools\scrcpy\, tools\ffmpeg\ — no DLL conflicts).
+     The installer automatically selects and copies only needed files!
    - README_EN.txt              - This manual (English).
    - INSTRUKCJA.txt             - Polish manual (Polski).
 
@@ -56,10 +60,15 @@ B) External Windows tools:
       (Windows 10/11 often installs MTP/ADB drivers via Windows Update.)
 
    3. scrcpy (scrcpy.exe) - [OPTIONAL]
-      Only needed for screen mirroring and unlimited-duration scrcpy
-      recording.
+      Screen mirroring and unlimited-duration scrcpy recording.
       * Download: https://github.com/Genymobile/scrcpy/releases
-      * Configure via: Settings -> Change scrcpy.exe path.
+      * Pick in the installer (auto-copies scrcpy.exe + scrcpy-server
+        + required DLLs to tools\scrcpy\) or via Settings.
+
+   4. FFmpeg (ffmpeg.exe) - [OPTIONAL]
+      Convert screen recordings (MP4 -> smaller MP4 / animated GIF / MP3).
+      * Download: https://www.gyan.dev/ffmpeg/builds/ or github.com/BtbN/FFmpeg-Builds
+      * Pick in the installer (auto-copies to tools\ffmpeg\) or via Settings.
 
 C) Files & folders created automatically at runtime:
    - adb_path.txt / scrcpy_path.txt : saved executable paths.
@@ -154,6 +163,9 @@ Uninstall:
     * Record phone screen (MP4, up to 3 min)
       Start/Stop toggle — records phone screen, cleanly finalizes the
       MP4 on stop, pulls it to Desktop, and removes the temp file.
+    * Convert video (ffmpeg: GIF / smaller MP4 / MP3)...  (NEW in v2.6)
+      Converts recordings to compact MP4 (720p), high-quality animated
+      GIF (ideal for GitHub/Discord), or MP3 audio.
 
   [ADB over Wi-Fi]
     * Connect via Wi-Fi (from USB cable)
@@ -244,7 +256,8 @@ Uninstall:
       Queries https://github.com/odyn1982/ADB-MONITOR for newer releases
       and can AUTOMATICALLY download the release ZIP, update program files
       (preserving your settings & platform-tools), and relaunch the app!
-    * Change adb.exe path / Change scrcpy.exe path.
+    * Change adb.exe / scrcpy.exe / ffmpeg.exe path
+    * Open tools folder (tools\).
 
 
 7. TROUBLESHOOTING

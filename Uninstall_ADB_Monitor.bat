@@ -35,15 +35,15 @@ if (Test-Path $cfgFile) {
 $T = if ($Lang -eq "PL") {
     @{
         Title       = "Deinstalator ADB Monitor v2.6"
-        Confirm     = "Czy na pewno chcesz odinstalować ADB Monitor z folderu:`r`n$InstallDir`r`n`r`nZostaną usunięte skróty (Menu Start, Pulpit, Autostart) oraz wpis w programach Windows."
-        KeepCfg     = "Czy usunąć także zapisane ustawienia (adb_monitor_config.txt, adb_path.txt, komendy Shizuku/Porter)?`r`n`r`nTAK = usuń wszystko całkowicie`r`nNIE = zachowaj plik konfiguracji na przyszłość"
+        Confirm     = "Czy na pewno chcesz odinstalować ADB Monitor z folderu:`r`n$InstallDir`r`n`r`nZostaną usunięte skróty (Menu Start, Pulpit, Autostart), folder tools\ oraz wpis w programach Windows."
+        KeepCfg     = "Czy usunąć także zapisane ustawienia (adb_monitor_config.txt, ścieżki narzędzi, komendy Shizuku/Porter)?`r`n`r`nTAK = usuń wszystko całkowicie`r`nNIE = zachowaj plik konfiguracji na przyszłość"
         Done        = "ADB Monitor został pomyślnie odinstalowany."
     }
 } else {
     @{
         Title       = "ADB Monitor v2.6 Uninstaller"
-        Confirm     = "Are you sure you want to uninstall ADB Monitor from:`r`n$InstallDir`r`n`r`nThis will remove Start Menu, Desktop, Startup shortcuts and the Windows Apps entry."
-        KeepCfg     = "Do you also want to delete saved settings (adb_monitor_config.txt, adb_path.txt, Shizuku/Porter commands)?`r`n`r`nYES = delete everything completely`r`nNO = keep configuration files for future use"
+        Confirm     = "Are you sure you want to uninstall ADB Monitor from:`r`n$InstallDir`r`n`r`nThis will remove Start Menu, Desktop, Startup shortcuts, the tools\ folder, and the Windows Apps entry."
+        KeepCfg     = "Do you also want to delete saved settings (adb_monitor_config.txt, tool paths, Shizuku/Porter commands)?`r`n`r`nYES = delete everything completely`r`nNO = keep configuration files for future use"
         Done        = "ADB Monitor has been uninstalled successfully."
     }
 }
@@ -54,12 +54,18 @@ if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { exit 0 }
 $delCfg = [System.Windows.Forms.MessageBox]::Show($T.KeepCfg, $T.Title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
 $removeAll = ($delCfg -eq [System.Windows.Forms.DialogResult]::Yes)
 
-# 1. Stop running ADB Monitor processes
+# 1. Stop running ADB Monitor & local adb.exe processes
 try {
     $procs = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" -ErrorAction SilentlyContinue
     foreach ($p in $procs) {
         if ($p.ProcessId -ne $PID -and $p.CommandLine -match 'adb_monitor.*\.ps1') {
             try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+        }
+    }
+    $adbProcs = Get-CimInstance Win32_Process -Filter "Name = 'adb.exe'" -ErrorAction SilentlyContinue
+    foreach ($ap in $adbProcs) {
+        if ($ap.ExecutablePath -and $ap.ExecutablePath -like "$InstallDir*") {
+            try { Stop-Process -Id $ap.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
         }
     }
 } catch {}
@@ -90,7 +96,7 @@ if (Test-Path $InstallDir) {
     if ($removeAll) {
         $delayedCmd = "/c ping -n 2 127.0.0.1 >nul & rmdir /s /q `"$InstallDir`""
     } else {
-        foreach ($item in @("adb_monitor.ps1", "icons", "platform-tools", "INSTRUKCJA.txt", "README_EN.txt", "Start_ADB_Monitor.bat")) {
+        foreach ($item in @("adb_monitor.ps1", "icons", "tools", "platform-tools", "INSTRUKCJA.txt", "README_EN.txt", "Start_ADB_Monitor.bat")) {
             $p = Join-Path $InstallDir $item
             if (Test-Path $p) { Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue }
         }

@@ -16,10 +16,12 @@ if (-not $createdNew) { exit }
 $script:AppVersion          = "2.6"
 $script:AdbConfigFile       = Join-Path $PSScriptRoot "adb_path.txt"
 $script:ScrcpyConfigFile    = Join-Path $PSScriptRoot "scrcpy_path.txt"
+$script:FfmpegConfigFile    = Join-Path $PSScriptRoot "ffmpeg_path.txt"
 $script:MonitorConfigFile   = Join-Path $PSScriptRoot "adb_monitor_config.txt"
 $script:StartupShortcutPath = Join-Path ([Environment]::GetFolderPath("Startup")) "ADB Monitor.lnk"
 $script:AdbPath             = $null
 $script:ScrcpyPath          = $null
+$script:FfmpegPath          = $null
 $script:LastState           = "init"
 $script:ActiveSerial        = $null
 $script:PreferredSerial     = ""
@@ -489,6 +491,26 @@ $script:Strings = @{
         AppMgrRestoreAndroid8    = "Przywracanie odinstalowanych aplikacji (install-existing) wymaga Androida 8.0+ (API 26)."
         AutostartPortableWarn    = "ADB Monitor działa w trybie przenośnym (Portable, np. z pendrive'a).`r`nSkrót w Autostarcie Windows zapisze bieżącą literę dysku ({0}) i przestanie działać po wyjęciu pendrive'a lub zmianie jego litery.`r`n`r`nCzy mimo to chcesz włączyć Autostart Windows?"
         UpdNoReleases            = "Repozytorium {0} nie ma jeszcze opublikowanego wydania (GitHub Release).`r`nUwaga: wersje robocze (Draft) oraz Pre-release nie są traktowane jako najnowsze wydanie.`r`n`r`nCzy otworzyć stronę Releases na GitHubie w przeglądarce?"
+        SelectFfmpegTitle        = "Wskaż plik ffmpeg.exe"
+        SelectFfmpegFilter       = "FFmpeg (ffmpeg.exe)|ffmpeg.exe|Wszystkie pliki (*.*)|*.*"
+        FfmpegSaved              = "Zapisano ścieżkę ffmpeg.exe."
+        MenuPathFfmpeg           = "Zmień ścieżkę ffmpeg.exe"
+        MenuOpenTools            = "Otwórz folder narzędzi (tools\)"
+        ToolsDirErrTitle         = "Folder narzędzi (tools\) - Błąd"
+        MenuConvertVideo         = "Konwertuj wideo (ffmpeg: GIF / lekki MP4 / MP3)..."
+        ConvTitle                = "Konwersja wideo (ffmpeg)"
+        ConvPickTitle            = "Wybierz plik wideo do konwersji (np. nagranie ekranu)"
+        ConvPickFilter           = "Pliki wideo (*.mp4;*.mkv;*.mov;*.webm;*.avi)|*.mp4;*.mkv;*.mov;*.webm;*.avi|Wszystkie pliki (*.*)|*.*"
+        ConvPrompt               = "Wybierz format docelowy dla pliku: {0}"
+        ConvOptMp4               = "Lekki MP4 (H.264, maks. 720p, CRF 26 — idealny na GitHub / Discord)"
+        ConvOptGif               = "Animowany GIF (12 fps, szer. 480px, paleta kolorów)"
+        ConvOptMp3               = "Tylko dźwięk MP3 (192 kbps)"
+        ConvBtnStart             = "Konwertuj"
+        ConvWorking              = "Konwertowanie {0} za pomocą ffmpeg (proszę czekać)..."
+        ConvDoneTitle            = "Konwersja zakończona!"
+        ConvDoneBody             = "Zapisano {0} ({1} -> {2})."
+        ConvErrTitle             = "Konwersja wideo (ffmpeg) - Błąd"
+        ConvErrMsg               = "Nie udało się przekonwertować pliku ({0})."
     }
     EN = @{
         DefaultPhone             = "Android Smartphone"
@@ -907,6 +929,26 @@ $script:Strings = @{
         AppMgrRestoreAndroid8    = "Restoring uninstalled apps (install-existing) requires Android 8.0+ (API 26)."
         AutostartPortableWarn    = "ADB Monitor is running in Portable mode (e.g., from a USB drive).`r`nA Windows Startup shortcut will point to the current drive path ({0}) and will break if the drive is unplugged or gets another letter.`r`n`r`nEnable Windows Startup anyway?"
         UpdNoReleases            = "Repository {0} has no published GitHub Release yet.`r`nNote: Draft and Pre-release tags are not returned as the latest release.`r`n`r`nOpen the GitHub Releases page in your browser?"
+        SelectFfmpegTitle        = "Select ffmpeg.exe"
+        SelectFfmpegFilter       = "FFmpeg (ffmpeg.exe)|ffmpeg.exe|All files (*.*)|*.*"
+        FfmpegSaved              = "Saved ffmpeg.exe path."
+        MenuPathFfmpeg           = "Change ffmpeg.exe path"
+        MenuOpenTools            = "Open tools folder (tools\)"
+        ToolsDirErrTitle         = "Tools Folder (tools\) - Error"
+        MenuConvertVideo         = "Convert video (ffmpeg: GIF / smaller MP4 / MP3)..."
+        ConvTitle                = "Video Conversion (ffmpeg)"
+        ConvPickTitle            = "Select a video file to convert (e.g., screen recording)"
+        ConvPickFilter           = "Video files (*.mp4;*.mkv;*.mov;*.webm;*.avi)|*.mp4;*.mkv;*.mov;*.webm;*.avi|All files (*.*)|*.*"
+        ConvPrompt               = "Choose target format for: {0}"
+        ConvOptMp4               = "Smaller MP4 (H.264, max 720p, CRF 26 — great for GitHub / Discord)"
+        ConvOptGif               = "Animated GIF (12 fps, 480px width, high-quality palette)"
+        ConvOptMp3               = "Extract Audio MP3 (192 kbps)"
+        ConvBtnStart             = "Convert"
+        ConvWorking              = "Converting {0} with ffmpeg (please wait)..."
+        ConvDoneTitle            = "Conversion complete!"
+        ConvDoneBody             = "Saved {0} ({1} -> {2})."
+        ConvErrTitle             = "Video Conversion (ffmpeg) - Error"
+        ConvErrMsg               = "Failed to convert video ({0})."
     }
 }
 
@@ -1181,7 +1223,7 @@ $iconDisconnected = Load-TrayIcon @("usb-disconnected-256_2.ico", "usb-disconnec
 $iconUsbNoAdb     = Load-TrayIcon @("usb-disconnected-256.ico", "usb-no-adb.ico", "error.ico") $script:IconUsbNoAdbBase64 ([System.Drawing.Color]::Crimson)
 $iconWarning      = Load-TrayIcon @("connected-error.ico", "usb-warning-256.ico", "warning.ico") $script:IconWarningBase64 ([System.Drawing.Color]::Orange)
 
-# --- Locate adb.exe and scrcpy.exe ---
+# --- Locate adb.exe, scrcpy.exe and ffmpeg.exe (with local tools\ priority) ---
 function Select-ExeManual([string]$title, [string]$filter, [string]$configFile) {
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Title = $title
@@ -1216,12 +1258,21 @@ function Find-Adb {
         }
     }
 
+    # Prefer local tools\ and script folder before global PATH (ideal for Portable & tools\ setup)
+    $localCandidates = @(
+        (Join-Path $PSScriptRoot "tools\adb\adb.exe"),
+        (Join-Path $PSScriptRoot "tools\adb.exe"),
+        (Join-Path $PSScriptRoot "platform-tools\adb.exe"),
+        (Join-Path $PSScriptRoot "adb.exe")
+    )
+    foreach ($path in $localCandidates) {
+        if ($path -and (Test-Path $path)) { $script:AdbPath = $path; return $true }
+    }
+
     $cmd = Get-Command adb -ErrorAction SilentlyContinue
     if ($cmd) { $script:AdbPath = $cmd.Source; return $true }
 
-    $candidates = @(
-        (Join-Path $PSScriptRoot "adb.exe"),
-        (Join-Path $PSScriptRoot "platform-tools\adb.exe"),
+    $systemCandidates = @(
         "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe",
         "C:\platform-tools\adb.exe",
         "C:\adb\adb.exe",
@@ -1230,8 +1281,7 @@ function Find-Adb {
         "$env:USERPROFILE\Downloads\platform-tools\adb.exe",
         "$env:USERPROFILE\Desktop\platform-tools\adb.exe"
     )
-
-    foreach ($path in $candidates) {
+    foreach ($path in $systemCandidates) {
         if ($path -and (Test-Path $path)) { $script:AdbPath = $path; return $true }
     }
 
@@ -1247,7 +1297,7 @@ function Find-Adb {
     return $false
 }
 
-function Find-Scrcpy {
+function Find-Scrcpy([bool]$allowPrompt = $true) {
     if (Test-Path $script:ScrcpyConfigFile) {
         $saved = (Get-Content $script:ScrcpyConfigFile -First 1 -Encoding UTF8).Trim()
         if ($saved) {
@@ -1256,22 +1306,67 @@ function Find-Scrcpy {
         }
     }
 
-    $cmd = Get-Command scrcpy -ErrorAction SilentlyContinue
-    if ($cmd) { $script:ScrcpyPath = $cmd.Source; return $true }
-
-    $adbDir = Split-Path $script:AdbPath -Parent
-    $candidates = @(
-        (Join-Path $adbDir "scrcpy.exe"),
-        (Join-Path $PSScriptRoot "scrcpy.exe"),
-        "C:\scrcpy\scrcpy.exe",
-        "$env:USERPROFILE\Downloads\scrcpy\scrcpy.exe"
+    $adbDir = if ($script:AdbPath) { Split-Path $script:AdbPath -Parent } else { "" }
+    $localCandidates = @(
+        (Join-Path $PSScriptRoot "tools\scrcpy\scrcpy.exe"),
+        (Join-Path $PSScriptRoot "tools\scrcpy.exe"),
+        (Join-Path $PSScriptRoot "scrcpy.exe")
     )
-    foreach ($path in $candidates) {
+    if ($adbDir) { $localCandidates += (Join-Path $adbDir "scrcpy.exe") }
+    foreach ($path in $localCandidates) {
         if ($path -and (Test-Path $path)) { $script:ScrcpyPath = $path; return $true }
     }
 
+    $cmd = Get-Command scrcpy -ErrorAction SilentlyContinue
+    if ($cmd) { $script:ScrcpyPath = $cmd.Source; return $true }
+
+    $systemCandidates = @(
+        "C:\scrcpy\scrcpy.exe",
+        "$env:USERPROFILE\Downloads\scrcpy\scrcpy.exe"
+    )
+    foreach ($path in $systemCandidates) {
+        if ($path -and (Test-Path $path)) { $script:ScrcpyPath = $path; return $true }
+    }
+
+    if (-not $allowPrompt) { return $false }
     $picked = Select-ExeManual (T "SelectScrcpyTitle") (T "SelectScrcpyFilter") $script:ScrcpyConfigFile
     if ($picked) { $script:ScrcpyPath = $picked; return $true }
+    return $false
+}
+
+function Find-Ffmpeg([bool]$allowPrompt = $true) {
+    if (Test-Path $script:FfmpegConfigFile) {
+        $saved = (Get-Content $script:FfmpegConfigFile -First 1 -Encoding UTF8).Trim()
+        if ($saved) {
+            if (-not [System.IO.Path]::IsPathRooted($saved)) { $saved = Join-Path $PSScriptRoot $saved }
+            if (Test-Path $saved) { $script:FfmpegPath = $saved; return $true }
+        }
+    }
+
+    $localCandidates = @(
+        (Join-Path $PSScriptRoot "tools\ffmpeg\ffmpeg.exe"),
+        (Join-Path $PSScriptRoot "tools\ffmpeg.exe"),
+        (Join-Path $PSScriptRoot "ffmpeg.exe")
+    )
+    foreach ($path in $localCandidates) {
+        if ($path -and (Test-Path $path)) { $script:FfmpegPath = $path; return $true }
+    }
+
+    $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if ($cmd) { $script:FfmpegPath = $cmd.Source; return $true }
+
+    $systemCandidates = @(
+        "C:\ffmpeg\bin\ffmpeg.exe",
+        "C:\ffmpeg\ffmpeg.exe",
+        "$env:USERPROFILE\Downloads\ffmpeg\bin\ffmpeg.exe"
+    )
+    foreach ($path in $systemCandidates) {
+        if ($path -and (Test-Path $path)) { $script:FfmpegPath = $path; return $true }
+    }
+
+    if (-not $allowPrompt) { return $false }
+    $picked = Select-ExeManual (T "SelectFfmpegTitle") (T "SelectFfmpegFilter") $script:FfmpegConfigFile
+    if ($picked) { $script:FfmpegPath = $picked; return $true }
     return $false
 }
 
@@ -2290,6 +2385,7 @@ $itemTypeClip     = $menuQuick.DropDownItems.Add((T "MenuTypeClip"))
 $itemPushFile     = $menuQuick.DropDownItems.Add((T "MenuPushFile"))
 $menuQuick.DropDownItems.Add("-") | Out-Null
 $itemScreenRec    = $menuQuick.DropDownItems.Add((T "MenuScreenRec"))
+$itemConvertVideo = $menuQuick.DropDownItems.Add((T "MenuConvertVideo"))
 $menu.Items.Add($menuQuick) | Out-Null
 
 # Wi-Fi Section
@@ -2425,6 +2521,8 @@ $menuSettings.DropDownItems.Add("-") | Out-Null
 
 $itemPathAdb    = $menuSettings.DropDownItems.Add((T "MenuPathAdb"))
 $itemPathScrcpy = $menuSettings.DropDownItems.Add((T "MenuPathScrcpy"))
+$itemPathFfmpeg = $menuSettings.DropDownItems.Add((T "MenuPathFfmpeg"))
+$itemOpenTools  = $menuSettings.DropDownItems.Add((T "MenuOpenTools"))
 $menu.Items.Add($menuSettings) | Out-Null
 $menu.Items.Add("-") | Out-Null
 
@@ -2446,6 +2544,7 @@ function Apply-UiLanguage {
     $itemTypeClip.Text        = T "MenuTypeClip"
     $itemPushFile.Text        = T "MenuPushFile"
     $itemScreenRec.Text       = if ($script:ScreenRecProcess) { T "MenuScreenRecStop" } else { T "MenuScreenRec" }
+    $itemConvertVideo.Text    = T "MenuConvertVideo"
     $menuWifi.Text            = T "MenuWifi"
     $itemWifiConn.Text        = T "MenuWifiConn"
     $itemWifiPair11.Text      = T "MenuWifiPair11"
@@ -2506,6 +2605,8 @@ function Apply-UiLanguage {
     $itemSetGitHubRepo.Text   = T "MenuSetGitHubRepo"
     $itemPathAdb.Text         = T "MenuPathAdb"
     $itemPathScrcpy.Text      = T "MenuPathScrcpy"
+    $itemPathFfmpeg.Text      = T "MenuPathFfmpeg"
+    $itemOpenTools.Text       = T "MenuOpenTools"
     $itemExit.Text            = T "MenuExit"
 
     Update-DevicesMenu
@@ -3044,9 +3145,165 @@ function Start-ScrcpyProfile([string]$profile) {
                 Show-Balloon (T "ScrcpyRecStartTitle") (T "ScrcpyRecStartBody" @($recFile)) ([System.Windows.Forms.ToolTipIcon]::Info)
             }
         }
-        Start-Process -FilePath $script:ScrcpyPath -ArgumentList $argsStr -WindowStyle Hidden
+        # Pass ADB env var & scrcpy working dir so tools\scrcpy shares ADB Monitor's adb.exe server cleanly
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $script:ScrcpyPath
+        $psi.Arguments = $argsStr
+        $psi.WorkingDirectory = Split-Path -Parent $script:ScrcpyPath
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        if ($script:AdbPath -and (Test-Path $script:AdbPath)) {
+            $psi.EnvironmentVariables["ADB"] = $script:AdbPath
+        }
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        if ($proc) { $proc.Dispose() }
     } catch {
         Show-Balloon (T "ScrcpyErrTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+    }
+}
+
+function Convert-VideoWithFfmpeg {
+    if (-not (Find-Ffmpeg $true)) { return }
+
+    $dlg = New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Title = T "ConvPickTitle"
+    $dlg.Filter = T "ConvPickFilter"
+    $dlg.InitialDirectory = [Environment]::GetFolderPath("Desktop")
+    $srcFile = $null
+    try {
+        $r = Invoke-WithPausedTimer { $dlg.ShowDialog() }
+        if ($r -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $srcFile = $dlg.FileName
+    } finally {
+        $dlg.Dispose()
+    }
+    if (-not $srcFile -or -not (Test-Path $srcFile)) { return }
+
+    $leaf = Split-Path -Leaf $srcFile
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = T "ConvTitle"
+    $form.Size = New-Object System.Drawing.Size(500, 225)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.TopMost = $true
+
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Location = New-Object System.Drawing.Point(14, 14)
+    $lbl.Size = New-Object System.Drawing.Size(456, 22)
+    $lbl.Text = T "ConvPrompt" @($leaf)
+    $form.Controls.Add($lbl)
+
+    $rbMp4 = New-Object System.Windows.Forms.RadioButton
+    $rbMp4.Location = New-Object System.Drawing.Point(18, 44)
+    $rbMp4.Size = New-Object System.Drawing.Size(450, 24)
+    $rbMp4.Text = T "ConvOptMp4"
+    $rbMp4.Checked = $true
+    $form.Controls.Add($rbMp4)
+
+    $rbGif = New-Object System.Windows.Forms.RadioButton
+    $rbGif.Location = New-Object System.Drawing.Point(18, 72)
+    $rbGif.Size = New-Object System.Drawing.Size(450, 24)
+    $rbGif.Text = T "ConvOptGif"
+    $form.Controls.Add($rbGif)
+
+    $rbMp3 = New-Object System.Windows.Forms.RadioButton
+    $rbMp3.Location = New-Object System.Drawing.Point(18, 100)
+    $rbMp3.Size = New-Object System.Drawing.Size(450, 24)
+    $rbMp3.Text = T "ConvOptMp3"
+    $form.Controls.Add($rbMp3)
+
+    $btnGo = New-Object System.Windows.Forms.Button
+    $btnGo.Text = T "ConvBtnStart"
+    $btnGo.Location = New-Object System.Drawing.Point(278, 140)
+    $btnGo.Size = New-Object System.Drawing.Size(96, 30)
+    $btnGo.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.Controls.Add($btnGo)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = T "BtnCancel"
+    $btnCancel.Location = New-Object System.Drawing.Point(382, 140)
+    $btnCancel.Size = New-Object System.Drawing.Size(88, 30)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $form.Controls.Add($btnCancel)
+
+    $form.AcceptButton = $btnGo
+    $form.CancelButton = $btnCancel
+
+    $mode = $null
+    try {
+        $dRes = Invoke-WithPausedTimer { $form.ShowDialog() }
+        if ($dRes -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        if ($rbGif.Checked) { $mode = "gif" }
+        elseif ($rbMp3.Checked) { $mode = "mp3" }
+        else { $mode = "mp4" }
+    } finally {
+        $form.Dispose()
+    }
+
+    $srcDir  = Split-Path -Parent $srcFile
+    $baseNam = [System.IO.Path]::GetFileNameWithoutExtension($srcFile)
+    switch ($mode) {
+        "gif" {
+            $dstFile = Join-Path $srcDir "${baseNam}.gif"
+            $ffArgs  = "-y -i `"$srcFile`" -vf `"fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`" `"$dstFile`""
+        }
+        "mp3" {
+            $dstFile = Join-Path $srcDir "${baseNam}.mp3"
+            $ffArgs  = "-y -i `"$srcFile`" -vn -c:a libmp3lame -b:a 192k `"$dstFile`""
+        }
+        default {
+            $dstFile = Join-Path $srcDir "${baseNam}_compact.mp4"
+            $ffArgs  = "-y -i `"$srcFile`" -vf `"scale='min(720,iw)':-2`" -c:v libx264 -crf 26 -preset fast -c:a aac -b:a 128k -movflags +faststart `"$dstFile`""
+        }
+    }
+
+    Show-Balloon (T "ConvTitle") (T "ConvWorking" @($leaf)) ([System.Windows.Forms.ToolTipIcon]::Info)
+    [System.Windows.Forms.Application]::DoEvents()
+
+    $p = $null
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $script:FfmpegPath
+        $psi.Arguments = $ffArgs
+        $psi.WorkingDirectory = Split-Path -Parent $script:FfmpegPath
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit(300000)) {
+            try { $p.Kill() } catch {}
+            throw "Timeout (5 min)"
+        }
+        if ($p.ExitCode -eq 0 -and (Test-Path $dstFile) -and ((Get-Item $dstFile).Length -gt 512)) {
+            $oldSz = Format-FileSize ((Get-Item $srcFile).Length)
+            $newSz = Format-FileSize ((Get-Item $dstFile).Length)
+            $dstLeaf = Split-Path -Leaf $dstFile
+            Show-Balloon (T "ConvDoneTitle") (T "ConvDoneBody" @($dstLeaf, $oldSz, $newSz)) ([System.Windows.Forms.ToolTipIcon]::Info)
+            Show-SavedLogInExplorer $dstFile
+        } else {
+            $errSnippet = if ($errTask.Result) { ($errTask.Result -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 2) -join " " } else { "ExitCode=$($p.ExitCode)" }
+            if ($errSnippet.Length -gt 140) { $errSnippet = $errSnippet.Substring(0, 140) + "..." }
+            Show-Balloon (T "ConvErrTitle") (T "ConvErrMsg" @($errSnippet)) ([System.Windows.Forms.ToolTipIcon]::Error)
+        }
+    } catch {
+        Show-Balloon (T "ConvErrTitle") (T "ConvErrMsg" @($_.Exception.Message)) ([System.Windows.Forms.ToolTipIcon]::Error)
+    } finally {
+        if ($p) { try { $p.Dispose() } catch {} }
+    }
+}
+
+function Open-ToolsFolder {
+    try {
+        $dir = Join-Path $PSScriptRoot "tools"
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        Start-Process "explorer.exe" -ArgumentList "`"$dir`""
+    } catch {
+        Show-Balloon (T "ToolsDirErrTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
     }
 }
 
@@ -4427,6 +4684,7 @@ $itemOpenUrlClip.Add_Click({ Open-ClipboardUrlOnPhone })
 $itemTypeClip.Add_Click({ Send-ClipboardTextToPhone })
 $itemPushFile.Add_Click({ Push-FilesToPhone })
 $itemScreenRec.Add_Click({ Toggle-ScreenRecord })
+$itemConvertVideo.Add_Click({ Convert-VideoWithFfmpeg })
 
 # Wi-Fi
 $itemWifiConn.Add_Click({ Connect-AdbWifi })
@@ -4443,7 +4701,18 @@ $itemDeviceInfo.Add_Click({ Show-DeviceInfoDialog })
 $itemFeatureCompat.Add_Click({ Show-FeatureCompatibilityDialog })
 $itemCmd.Add_Click({
     $adbDir = Split-Path $script:AdbPath -Parent
-    Start-Process "cmd.exe" -WorkingDirectory $adbDir -ArgumentList "/k title $(T 'CmdTitle') & adb devices"
+    $extraDirs = New-Object System.Collections.Generic.List[string]
+    $extraDirs.Add($adbDir)
+    if ((Find-Scrcpy $false) -and $script:ScrcpyPath) {
+        $sd = Split-Path $script:ScrcpyPath -Parent
+        if (-not $extraDirs.Contains($sd)) { $extraDirs.Add($sd) }
+    }
+    if ((Find-Ffmpeg $false) -and $script:FfmpegPath) {
+        $fd = Split-Path $script:FfmpegPath -Parent
+        if (-not $extraDirs.Contains($fd)) { $extraDirs.Add($fd) }
+    }
+    $pathAdd = ($extraDirs -join ";")
+    Start-Process "cmd.exe" -WorkingDirectory $adbDir -ArgumentList "/k title $(T 'CmdTitle') & set `"PATH=$pathAdd;%PATH%`" & adb devices"
 })
 $itemScreenshot.Add_Click({ Take-Screenshot })
 $itemApk.Add_Click({ Install-Apk })
@@ -4584,6 +4853,13 @@ $itemPathScrcpy.Add_Click({
     $p = Select-ExeManual (T "SelectScrcpyTitle") (T "SelectScrcpyFilter") $script:ScrcpyConfigFile
     if ($p) { $script:ScrcpyPath = $p; Show-Balloon "ADB Monitor" (T "ScrcpySaved") ([System.Windows.Forms.ToolTipIcon]::Info) }
 })
+
+$itemPathFfmpeg.Add_Click({
+    $p = Select-ExeManual (T "SelectFfmpegTitle") (T "SelectFfmpegFilter") $script:FfmpegConfigFile
+    if ($p) { $script:FfmpegPath = $p; Show-Balloon "ADB Monitor" (T "FfmpegSaved") ([System.Windows.Forms.ToolTipIcon]::Info) }
+})
+
+$itemOpenTools.Add_Click({ Open-ToolsFolder })
 
 $itemExit.Add_Click({ Close-AppCleanly })
 
