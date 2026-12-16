@@ -5,7 +5,7 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -Comm
 exit /b %errorlevel%
 ###PS_START###
 # ============================================================
-# ADB Monitor v2.7.0 - Uninstaller (PL / EN)
+# ADB Monitor v2.8.0 - Uninstaller (PL / EN)
 # ============================================================
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -59,8 +59,8 @@ if (Test-Path -LiteralPath $cfgFile) {
 
 $T = if ($Lang -eq "PL") {
     @{
-        Title       = "Deinstalator ADB Monitor v2.7.0"
-        Confirm     = "Czy na pewno chcesz odinstalować ADB Monitor z folderu:`r`n$InstallDir`r`n`r`nZostaną usunięte skróty (Menu Start, Pulpit, Autostart), pliki programu, folder tools\ oraz wpis w programach Windows."
+        Title       = "Deinstalator ADB Monitor v2.8.0"
+        Confirm     = "Czy na pewno chcesz odinstalować ADB Monitor z folderu:`r`n$InstallDir`r`n`r`nZostaną usunięte skróty (Menu Start, Pulpit, Autostart), pliki programu, oraz wpis w programach Windows. Narzędzia zewnętrzne pozostaną na dysku."
         KeepCfg     = "Czy usunąć także zapisane ustawienia (adb_monitor_config.txt, ścieżki narzędzi, komendy Shizuku/Porter)?`r`n`r`nTAK = usuń wszystko całkowicie`r`nNIE = zachowaj plik konfiguracji na przyszłość"
         NotAppDir   = "Folder:`r`n$InstallDir`r`nnie wygląda na folder ADB Monitor (brak adb_monitor.ps1 lub folder systemowy / główny dysku).`r`n`r`nZostaną usunięte tylko skróty i wpis w programach Windows - żadne pliki nie zostaną skasowane.`r`n`r`nKontynuować?"
         Done        = "ADB Monitor został pomyślnie odinstalowany."
@@ -68,8 +68,8 @@ $T = if ($Lang -eq "PL") {
     }
 } else {
     @{
-        Title       = "ADB Monitor v2.7.0 Uninstaller"
-        Confirm     = "Are you sure you want to uninstall ADB Monitor from:`r`n$InstallDir`r`n`r`nThis will remove Start Menu, Desktop, Startup shortcuts, the program files, the tools\ folder, and the Windows Apps entry."
+        Title       = "ADB Monitor v2.8.0 Uninstaller"
+        Confirm     = "Are you sure you want to uninstall ADB Monitor from:`r`n$InstallDir`r`n`r`nThis will remove Start Menu, Desktop, Startup shortcuts, the program files, and the Windows Apps entry. External tools will be preserved."
         KeepCfg     = "Do you also want to delete saved settings (adb_monitor_config.txt, tool paths, Shizuku/Porter commands)?`r`n`r`nYES = delete everything completely`r`nNO = keep configuration files for future use"
         NotAppDir   = "The folder:`r`n$InstallDir`r`ndoes not look like an ADB Monitor folder (no adb_monitor.ps1, or a system / drive root folder).`r`n`r`nOnly shortcuts and the Windows Apps entry will be removed - no files will be deleted.`r`n`r`nContinue?"
         Done        = "ADB Monitor has been uninstalled successfully."
@@ -92,25 +92,20 @@ if ($appDirOk) {
     $removeAll = ($delCfg -eq [System.Windows.Forms.DialogResult]::Yes)
 }
 
-# 1. Stop ADB Monitor started from THIS folder and adb / scrcpy / ffmpeg running from it
+# Never kill a running monitor or discard a pending power recovery.
 if ($appDirOk) {
-    $prefix = $InstallDir + '\'
-    try {
-        $procs = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" -ErrorAction SilentlyContinue
-        foreach ($p in $procs) {
-            if ($p.ProcessId -ne $PID -and $p.CommandLine -and $p.CommandLine -match 'adb_monitor.*\.ps1' -and
-                $p.CommandLine.IndexOf($InstallDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
-            }
-        }
-        $toolProcs = Get-CimInstance Win32_Process -Filter "Name = 'adb.exe' OR Name = 'scrcpy.exe' OR Name = 'ffmpeg.exe' OR Name = 'ffprobe.exe' OR Name = 'gnirehtet.exe' OR Name = 'aapt2.exe'" -ErrorAction SilentlyContinue
-        foreach ($ap in $toolProcs) {
-            if ($ap.ExecutablePath -and $ap.ExecutablePath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-                try { Stop-Process -Id $ap.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
-            }
-        }
-    } catch {}
-    Start-Sleep -Milliseconds 600
+    $running = $null
+    if ([Threading.Mutex]::TryOpenExisting('Local\ADBMonitorTrayApp',[ref]$running)) {
+        $running.Dispose()
+        $msg = if ($Lang -eq 'PL') { 'Zamknij ADB Monitor z menu zasobnika i spróbuj ponownie.' } else { 'Exit ADB Monitor from the tray and retry.' }
+        [void][Windows.Forms.MessageBox]::Show($msg,'ADB Monitor')
+        exit 1
+    }
+    $recovery = Join-Path $InstallDir 'charging-recovery.json'
+    if ([IO.File]::Exists($recovery) -and [IO.File]::ReadAllText($recovery).Trim() -ne '[]') {
+        [void][Windows.Forms.MessageBox]::Show('Najpierw wznów ładowanie. / Resume charging first.', 'ADB Monitor')
+        exit 1
+    }
 }
 
 # 2. Remove shortcuts
@@ -122,7 +117,7 @@ foreach ($sc in @(
 }
 $startMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "ADB Monitor"
 if (Test-Path -LiteralPath $startMenuDir) {
-    Remove-Item -LiteralPath $startMenuDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Get-ChildItem -LiteralPath $startMenuDir -Force)) { [IO.Directory]::Delete($startMenuDir) }
 }
 
 # 3. Remove HKCU Uninstall registry entry and the toast notification app id
@@ -148,15 +143,21 @@ if ((Test-Path -LiteralPath $dataDir) -and @(Get-ChildItem -LiteralPath $dataDir
 $delayedCmd = $null
 $leftover = $false
 if ($appDirOk) {
-    $items = @("adb_monitor.ps1", "icons", "tools", "platform-tools", "INSTRUKCJA.txt", "README_EN.txt", "CHANGELOG.md", "Start_ADB_Monitor.bat",
+    $items = @("adb_monitor.ps1", "ADB_Monitor.exe", "charging-recovery.json", "INSTRUKCJA.txt", "README_EN.txt", "CHANGELOG.md", "Start_ADB_Monitor.bat",
                "uad_lists.json", "adb_monitor_debug.log", "adb_monitor_debug.log.1")
     if ($removeAll) {
         $items += @("adb_monitor_config.txt", "adb_path.txt", "scrcpy_path.txt", "ffmpeg_path.txt",
                     "gnirehtet_path.txt", "aapt2_path.txt", "bundletool_path.txt")
     }
+    $iconsDir = Join-Path $InstallDir 'icons'
+    if ([IO.Directory]::Exists($iconsDir) -and -not ([IO.File]::GetAttributes($iconsDir) -band [IO.FileAttributes]::ReparsePoint)) {
+        foreach ($name in 'connected-error.ico','usb-connected-256.ico','usb-disconnected-256.ico','usb-disconnected-256_2.ico') {
+            $items += "icons\$name"
+        }
+    }
     foreach ($item in $items) {
         $p = Join-Path $InstallDir $item
-        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
     }
     $selfUninst = Join-Path $InstallDir "Uninstall_ADB_Monitor.bat"
     $others = @(Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "Uninstall_ADB_Monitor.bat" })

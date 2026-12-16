@@ -47,6 +47,7 @@ jobs:
           Copy-Item -LiteralPath icons -Destination $stage -Recurse
           New-Item -ItemType Directory -Path (Join-Path $stage 'tools') -Force | Out-Null
           Copy-Item -LiteralPath tools\README_TOOLS.txt -Destination (Join-Path $stage 'tools')
+          .\build\Build-Launcher.ps1 -OutputDirectory $stage
           $zip = "ADB_Monitor_v${ver}_Installer.zip"
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
@@ -56,9 +57,25 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "zip=$zip`n")
 
       - name: Publish GitHub release
-        shell: bash
+        uses: actions/github-script@v7
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" "${{ steps.pack.outputs.zip }}" "${{ steps.pack.outputs.zip }}.sha256" \
-            --title "ADB Monitor $GITHUB_REF_NAME" --notes "See CHANGELOG.md. SHA-256 is published next to the ZIP and verified by the built-in updater."
+          ZIP_NAME: ${{ steps.pack.outputs.zip }}
+        with:
+          script: |
+            const fs = require('fs')
+            const repo = context.repo
+            const tag = process.env.GITHUB_REF_NAME
+            const zip = process.env.ZIP_NAME
+            const link = `https://github.com/${repo.owner}/${repo.repo}/blob/${tag}/CHANGELOG.md`
+            const {data: release} = await github.rest.repos.createRelease({
+              ...repo, tag_name: tag, name: `ADB Monitor ${tag}`, draft: true,
+              body: `[Zmiany / Changes](${link})\n\nZIP + SHA-256. Windows PowerShell 5.1.\n\nZamknij program przed instalacją. Home Assistant wymaga HTTPS i ponownego wpisania tokenu.\n\nExit before installing. Home Assistant requires HTTPS and token re-entry.`
+            })
+            for (const name of [zip, zip + '.sha256']) {
+              const data = fs.readFileSync(name)
+              await github.rest.repos.uploadReleaseAsset({
+                ...repo, release_id: release.id, name, data,
+                headers: { 'content-type': name === zip ? 'application/zip' : 'text/plain' }
+              })
+            }
+            await github.rest.repos.updateRelease({ ...repo, release_id: release.id, draft: false })

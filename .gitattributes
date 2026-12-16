@@ -1,0 +1,7 @@
+*.ps1 -text whitespace=cr-at-eol
+*.bat -text whitespace=cr-at-eol
+*.txt -text whitespace=cr-at-eol
+*.png binary
+*.zip binary
+*.md text eol=lf
+*.yml text eol=lf

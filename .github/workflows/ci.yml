@@ -24,7 +24,7 @@ jobs:
       - name: PSScriptAnalyzer (errors only)
         shell: powershell
         run: |
-          $files = @('adb_monitor.ps1', 'build\Sign-Scripts.ps1', 'tests\AdbMonitor.Tests.ps1')
+          $files = @('adb_monitor.ps1') + (Get-ChildItem build,tests -Filter '*.ps1').FullName
           $issues = foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -Severity Error }
           $issues | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           if ($issues) { throw "PSScriptAnalyzer found $(@($issues).Count) error(s)." }
@@ -38,6 +38,10 @@ jobs:
           $cfg.Run.Exit = $true
           $cfg.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $cfg
+
+      - name: Build and verify Windows launcher
+        shell: powershell
+        run: .\build\Build-Launcher.ps1
 
       - name: Render installer window (PNG preview)
         if: always()

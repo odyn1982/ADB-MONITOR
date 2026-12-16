@@ -231,11 +231,12 @@ SYSFS_battery_charge_full_design=5000000
         (Get-SmartPlugRequest 'Shelly1' '192.168.1.50' '' $false).Uri | Should -Be 'http://192.168.1.50/relay/0?turn=off'
         (Get-SmartPlugRequest 'Shelly2' '192.168.1.50' '' $true).Uri | Should -Be 'http://192.168.1.50/rpc/Switch.Set?id=0&on=true'
         (Get-SmartPlugRequest 'Tasmota' 'plug.local' '' $true).Uri | Should -Be 'http://plug.local/cm?cmnd=Power%20On'
-        $ha = Get-SmartPlugRequest 'HomeAssistant' 'http://ha.local:8123' 'switch.charger' $false
-        $ha.Uri | Should -Be 'http://ha.local:8123/api/services/homeassistant/turn_off'
+        $ha = Get-SmartPlugRequest 'HomeAssistant' 'https://ha.local:8123' 'switch.charger' $false
+        $ha.Uri | Should -Be 'https://ha.local:8123/api/services/homeassistant/turn_off'
         $ha.Token | Should -BeTrue
         Get-SmartPlugRequest 'Shelly1' '192.168.1.50/x?y' '' $true | Should -BeNullOrEmpty
-        Get-SmartPlugRequest 'HomeAssistant' 'http://ha.local:8123' 'switch.x"; drop' $true | Should -BeNullOrEmpty
+        Get-SmartPlugRequest 'HomeAssistant' 'https://ha.local:8123' 'switch.x"; drop' $true | Should -BeNullOrEmpty
+        Get-SmartPlugRequest 'HomeAssistant' 'http://ha.local:8123' 'switch.charger' $true | Should -BeNullOrEmpty
         Get-SmartPlugRequest 'None' 'x' '' $true | Should -BeNullOrEmpty
     }
     It 'Get-Sha256FromChecksumText finds the hash for a file' {

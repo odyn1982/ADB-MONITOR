@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR v2.7.0 (PL / EN) - COMPLETE USER MANUAL (EN)
+  ADB MONITOR v2.8.0 (PL / EN) - COMPLETE USER MANUAL (EN)
 ====================================================================
 
 1. WHAT IS ADB MONITOR?
@@ -20,7 +20,7 @@ drives, external SSDs/HDDs, card readers, USB hubs, mice, and keyboards
 
 2. PACKAGE CONTENTS & REQUIRED TOOLS
 --------------------------------------------------------------------
-A) Files included in ADB_Monitor_v2.7.0_Installer.zip:
+A) Files included in ADB_Monitor_v2.8.0_Installer.zip:
    - Install_ADB_Monitor.bat    [RECOMMENDED - GUI Installer]
      Bilingual Setup Wizard (EN / PL). Installs per-user (no admin
      rights required), can auto-download official Google adb.exe,
@@ -28,6 +28,9 @@ A) Files included in ADB_Monitor_v2.7.0_Installer.zip:
    - adb_monitor.ps1            [REQUIRED - Unified EN / PL script]
      Single bilingual script with live language switching and embedded
      USB status icons.
+- ADB_Monitor.exe            [OPTIONAL - starts the adjacent script]
+  Requires Windows PowerShell 5.1. Use --check to verify script syntax.
+  If execution is blocked, run the script in Windows PowerShell for details.
    - Uninstall_ADB_Monitor.bat  [OPTIONAL - GUI Uninstaller]
      Cleanly removes the app, shortcuts, and Windows Apps entry (asks
      whether to keep or delete your saved configuration).
@@ -141,8 +144,8 @@ Method 1 (Recommended - GUI Installer):
      %LOCALAPPDATA%\ADBMonitor), optional Google Platform-Tools download,
      and shortcuts (Start Menu, Desktop, Windows Startup).
   4. Click "Install".
-  * Upgrading from an older version automatically stops the running
-    instance and PRESERVES your existing adb_monitor_config.txt settings.
+   * Exit ADB Monitor from the tray and close running tools before upgrading.
+     The installer preserves your adb_monitor_config.txt settings.
 
 Method 2 (Portable Mode — e.g., USB Flash Drive):
   A) Via Install_ADB_Monitor.bat wizard (RECOMMENDED):
@@ -165,6 +168,7 @@ Uninstall:
   * Run "Uninstall_ADB_Monitor.bat" from the install folder.
   Saved logs, screenshots, recordings, and APKs on your Desktop are
   never deleted.
+  External tools stay on disk. Remove them separately if no longer needed.
 
 
 4. PHONE SETUP (ONCE PER DEVICE)
@@ -269,7 +273,8 @@ Uninstall:
       automatic Device / Android / ROM / Kernel header:
         1. Save current logcat (all buffers)
         2. Save errors & crashes only (logcat E/F + crash)
-        3. Record live logcat (clear buffer & capture bug)
+  3. Record live logcat without clearing the buffer. On save failure,
+     copy the source file from the temporary directory shown.
         4. Save kernel log (dmesg - requires root)
         5. Generate full bug report (bugreport.zip - works without root!)
         6. Open logs folder (Desktop\ADB_Logs).
@@ -334,7 +339,11 @@ Uninstall:
       version, min SDK, ABIs, permissions and icon before installing.
     * Quick actions -> Drop files window: drop packages (install) or any
       files/folders (copy to Download).
-
+  Check the target before installing or copying. App management changes
+  require the Android owner profile (user 0). If a pinned device disappears,
+  select another target or switch to automatic mode.
+* Jobs and history shows the target, step and last 20 session results.
+  You can cancel copies and exports. Check for partial files afterwards.
   Phone
     * Tools -> Phone settings: animations 0.5x/1x/off, dark mode, stay awake
       while charging, DPI and resolution (a change must be confirmed, the
@@ -346,7 +355,10 @@ Uninstall:
     * Battery -> Smart plug at limit: Shelly (Gen1/Gen2+), Tasmota or Home
       Assistant. Without root the app switches off the charger's plug at the
       limit and can switch it on again 5% lower. The Home Assistant token is
-      encrypted with Windows DPAPI.
+  encrypted with Windows DPAPI. Use HTTPS with a trusted certificate
+  and re-enter your token when upgrading from 2.7 or changing host or port.
+  Keep charging-recovery.json while a restore is pending. Reconnect the
+  same device, verify plug settings and choose Resume charging.
     * Logs -> Notify about app crashes (logcat -b crash): notification with
       the app name, details saved in the logs folder.
 
@@ -368,19 +380,19 @@ Uninstall:
     * gnirehtet: PC internet to the phone over USB (tools\gnirehtet\).
     * Wi-Fi -> Find phones on the network (mDNS): phones with Wireless
       debugging on, connect or pair with one click.
-    * Disconnect Wi-Fi also switches the phone back to USB mode (adb usb), so
-      port 5555 is not left open on the network.
+* Disconnect Wi-Fi requests USB mode for TCP 5555 sessions. Verify
+  on the device that wireless debugging is off.
 
   Program
     * Modern Windows 10/11 notifications (can be turned off in Settings; no
       registry entries in Portable mode).
     * Event-driven device detection (adb track-devices) - faster reaction and
       less polling.
-    * Settings -> Save diagnostics: versions, paths, devices, settings (without
-      passwords and tokens) and the program's error log (adb_monitor_debug.log).
-    * GitHub update verifies the SHA-256 of the downloaded file. If the release
-      publishes none, the app asks (default: do not install). If the program is
-      digitally signed, it only accepts an update with the same signature.
+* Save diagnostics previews versions, language, mode and connection types.
+  It omits paths, serials, configuration and raw logs.
+* GitHub updates require a matching SHA-256. Signed installations require
+  the same certificate. If startup is not confirmed, the updater attempts
+  to restore the previous files. Keep the backup if rollback fails.
     * Screenshots go to the clipboard (this already worked before).
 
 

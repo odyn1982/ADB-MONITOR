@@ -2,6 +2,25 @@
 
 Wszystkie istotne zmiany w projekcie. Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
+## [2.8.0] — 2026-12-16
+
+### Dodano
+
+- Panel aktywnych transferów z historią sesji i przerywaniem kopiowania.
+- Opcjonalny program uruchamiający `ADB_Monitor.exe` dla Windows PowerShell 5.1.
+- Odzyskiwanie stanu ładowania po restarcie i kopie plików podczas aktualizacji.
+
+### Poprawiono
+
+- Kolejkę zadań, wybór telefonu i profilu, logcat, uprawnienia, potwierdzenia operacji i obsługę plików APK.
+- Reakcję interfejsu na wolne ADB, układ menedżera, podgląd APK i instalator PL/EN.
+- Weryfikację aktualizacji, zapis ustawień i zakres eksportu diagnostycznego.
+
+### Przy aktualizacji
+
+- Przed instalacją zamknij poprzednią kopię i narzędzia. Home Assistant wymaga HTTPS i ponownego podania tokenu.
+- Szczegóły zawiera [raport wdrożeniowy](docs/AUDIT_FIXES_2.8.0.md).
+
 ## [2.7.0] — 2026-12-06
 
 Wydanie z nowymi funkcjami ADB, integracją z dodatkowymi narzędziami
