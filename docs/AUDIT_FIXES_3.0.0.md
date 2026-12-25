@@ -11,7 +11,23 @@
 
 ## Wyniki sprawdzenia
 
-@@RESULTS@@
+Wyniki pochodzą z [uruchomienia GitHub Actions](https://github.com/odyn1982/ADB-MONITOR/actions/runs/51697120287) dla commita [d5f2151](https://github.com/odyn1982/ADB-MONITOR/commit/d5f215176dff5854eb1a8bca190f7d47f98eddca). Maszyna testowa: Windows PowerShell 5.1.26100, ekran 100%, atrapa `adb.exe`. Późniejsze commity do wydania zmieniają tylko dokumentację.
+
+| Próba | Wynik |
+|---|---|
+| Testy Pester | 229 zaliczonych, 0 niezaliczonych, 0 pominiętych |
+| Analiza PSScriptAnalyzer | 22 pliki, brak uwag. Sześć reguł jest wyłączonych z podanym powodem. |
+| Kompilacja `ADB_Monitor.exe` | Udana, wersja pliku 3.0.0.0 |
+| Start programu przez EXE | Działa przy zasadzie `Restricted`. Przy `AllSigned` pokazuje przyczynę blokady. |
+| Okna po polsku i angielsku | 23 okna w każdym języku, 0 problemów |
+| Otwarcie panelu | 149 ms (PL) i 119 ms (EN) |
+| Instalacja, pierwszy start, aktualizacja przy działającym ADB, usunięcie | Zaliczone w obu językach |
+
+| Panel z telefonem | Panel bez telefonu |
+|---|---|
+| ![Panel z podłączonym telefonem testowym](audit-3.0.0/panel-PL.png) | ![Panel z trzema krokami podłączenia](audit-3.0.0/panel-bez-telefonu-PL.png) |
+
+Pozostałe zrzuty: [menu ikony](audit-3.0.0/menu-ikony-PL.png), [ustawienia baterii](audit-3.0.0/ustawienia-bateria-PL.png), [aplikacje](audit-3.0.0/aplikacje-PL.png), [instalacja APK](audit-3.0.0/instalacja-apk-PL.png), [instalator](audit-3.0.0/instalator-PL.png), [panel po angielsku](audit-3.0.0/panel-EN.png).
 
 ## Ustalenie po ustaleniu
 
@@ -30,7 +46,7 @@ Kolumna „Sprawdzone przez” podaje plik testu z folderu `tests/` lub krok w G
 | TECH-007 | Aktualizacja nie wymaga już Menedżera zadań: instalator pyta, czy zatrzymać ADB uruchomiony z folderu programu. ADB z innego folderu działa dalej. | `Stop-OwnAdb` w instalatorze | Installer, próba instalacji |
 | TECH-008 | EXE uruchamia skrypt przy domyślnych zasadach Windows, obserwuje start i podaje powód niepowodzenia. Zwraca wtedy kod 4. | `build/Launcher.cs` | Próba okien: zasady `Restricted` i `AllSigned` |
 | TECH-009 | Przy wylogowaniu i wyłączaniu komputera program przywraca ładowanie w czasie, na który pozwala Windows. Po uśpieniu czyta stan od nowa. | `src/26-Lifecycle.ps1` | Stability |
-| TECH-010 | Atrapa `adb.exe` w C#, prawdziwy start programu, 22 okna w dwóch językach i zrzuty jako artefakt. | `tests/fake-adb/`, `tests/Smoke.ps1`, `tests/Run-Smoke.ps1` | GitHub Actions |
+| TECH-010 | Atrapa `adb.exe` w C#, prawdziwy start programu, 23 okna w dwóch językach i zrzuty jako artefakt. | `tests/fake-adb/`, `tests/Smoke.ps1`, `tests/Run-Smoke.ps1` | GitHub Actions |
 | TECH-011 | Źródła w `src/`, jedno miejsce na polecenia menu, brak funkcji dłuższych niż 80 linii i nieużywanych. | `src/`, `build/Merge-Source.ps1` | AdbMonitor |
 | TECH-012 | Porządki usuwają tylko uruchomienia Actions starsze niż 90 dni. Zadanie nie ma prawa zapisu do wydań. | `.github/workflows/weekly-cleanup.yml` | AdbMonitor, próba z atrapą API |
 | TECH-013 | Aktualizacje, sumy kontrolne, lista UAD i gniazdko korzystają z zapytań w tle. | `Send-HttpRequest`, `Start-HttpAsync` | Stability |
@@ -68,13 +84,39 @@ Kolumna „Sprawdzone przez” podaje plik testu z folderu `tests/` lub krok w G
 | PRODUCT-007 | Raport do zgłoszenia zawiera stan ADB i ostatnie błędy, bez ścieżek, numerów seryjnych i ustawień. | `Get-ShareableDiagnostics` | Product, Safety |
 | PRODUCT-008 | Za zgodą użytkownika program raz w tygodniu sprawdza, czy jest nowa wersja, i pokazuje jedno powiadomienie. | `Invoke-ScheduledUpdateCheck` | Product |
 
-@@REVIEW@@
+## Przegląd kodu po poprawkach
+
+Dwa niezależne przeglądy objęły całą zmianę: jeden działanie programu, drugi okna, instalator i GitHub Actions. Nie znalazły błędów krytycznych. Wskazały 13 ważnych i kilkanaście drobnych. Wszystkie ważne są poprawione. Do każdego najpierw powstał test, który na poprzednim kodzie się nie udawał (`tests/Review.Tests.ps1`, `tests/Installer.Tests.ps1`).
+
+| Co było nie tak | Jak jest teraz |
+|---|---|
+| Po anulowanym zamknięciu Windows program był widoczny, ale nic nie robił. | Po minucie wraca do pracy, a „Zakończ” działa cały czas. |
+| Gdy telefonu nie było, program nie przypominał o wyłączonym gniazdku. | Przypomnienie podaje nazwę telefonu. „Wznów ładowanie” włącza gniazdko także bez telefonu. |
+| Potwierdzone odcięcie, które nic nie dało, wyciszało alarm. | Jeśli po minucie telefon nadal się ładuje, pojawia się alarm z tą przyczyną. |
+| Niedostępne gniazdko blokowało zmianę limitu i okno gniazdka. | Do wyboru jest ponowna próba albo usunięcie zapisu, gdy telefon się ładuje. |
+| „Sprawdź teraz” nie pomagało, gdy program przestał restartować ADB. | Zaczyna cały cykl od nowa. |
+| Drugi telefon na kablu przejmował sterowanie i przerywał kopiowanie. Przerwanie mogło usunąć z telefonu plik skopiowany w całości. | Aktywny telefon się nie zmienia, zadanie trwa, a cały plik zostaje. |
+| „Zamknij po zakończeniu” mogło zamknąć program przed pobraniem nagrania. | Program czeka także na tę krótką przerwę. |
+| Nazwa pakietu z pliku APK trafiała do polecenia dla telefonu bez sprawdzenia. | Przechodzi tylko prawidłowa nazwa pakietu. |
+| Kopiowanie albo instalacja dłuższe niż 30 minut były przerywane. | Program rozpoznaje, że praca trwa. |
+| Kopia zapisu o odciętym ładowaniu zostawała w starym folderze i blokowała deinstalator. | Zapis jest przenoszony. Deinstalator pyta zamiast odmawiać. |
+| Dobry log jądra ze słowami „not found” był uznawany za odmowę. | Odmowa jest rozpoznawana po błędzie albo bardzo krótkiej odpowiedzi. |
+| Deinstalator z rozpakowanej paczki lub kopii przenośnej usuwał skróty i ustawienia zainstalowanego programu. | Paczka usuwa zainstalowany program, a kopia przenośna tylko siebie. |
+| Uśpienie w trakcie odcinania ładowania gubiło jego wynik i alarm. | Program próbuje jeszcze raz. |
+
+Poprawione są też drobne, które dawały fałszywy wynik lub gubiły ustawienie: zrzut bez obrazu, niedostępny folder wyników, urwane nagranie MP4, własne ścieżki narzędzi przy aktualizacji i pliki o tych samych nazwach.
+
+Dwa drobne zostają na później:
+
+- Po odinstalowaniu z zachowaniem ustawień folder programu z wersji 2.8.0 może zostać na dysku bez wyjaśnienia.
+- Najdłuższe wiersze w oknach „Kondycja baterii” i „Informacje o urządzeniu” trzeba przewinąć w bok.
 
 ## Zmiany, które zauważysz po aktualizacji
 
 - Lewy przycisk ikony otwiera panel. Dawne menu włączysz w Ustawienia → Zaawansowane → „Klasyczne menu”.
 - Program raz zapyta o cotygodniowe sprawdzanie aktualizacji.
 - Ustawienia są kopiowane z folderu programu do `%LOCALAPPDATA%\ADB Monitor`. Stare pliki zostają jako kopia.
+- Podłączenie drugiego telefonu nie zmienia już aktywnego. Wybierzesz go w panelu albo w menu Urządzenia.
 - Limit ładowania i funkcje zaawansowane pozostają takie jak w 2.8.0.
 
 ## Czego nie zrobiono
