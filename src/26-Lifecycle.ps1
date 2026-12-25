@@ -3,6 +3,7 @@ function Show-StartNotices {
     # At most one window: first what went wrong with the settings, then one question about updates.
     if ($script:ConfigDamaged) { Show-Balloon 'ADB Monitor' (T 'ConfigDamagedBody' @("$($script:MonitorConfigFile).damaged")) ([System.Windows.Forms.ToolTipIcon]::Warning) }
     if ($script:FirstRun) { Save-MonitorConfig; Show-Panel }
+    Request-RecoveryNotice
     if ($script:UpdateCheckMode -ne 'ask' -or $script:DialogDepth -gt 0) { return }
     $choice = Show-ChoiceDialog (T 'ConsentTitle') (T 'ConsentBody') @(@{ Id = 'weekly'; Text = (T 'ConsentYes'); Kind = 'Primary' }, @{ Id = 'off'; Text = (T 'ConsentNo') }) ''
     # Closed with the X: no answer, so it is asked again at the next start.
@@ -13,7 +14,7 @@ function Resume-AfterSleep {
     # Everything measured before the sleep is old: read it again, without counting old failures.
     $script:ProbeFailures = 0
     $script:LastBatteryCheck = [DateTime]::MinValue
-    Stop-AsyncCalls '*' 'adb'
+    Stop-AdbReads
     Stop-DeviceTracker
     $script:TrackerLastStart = [DateTime]::MinValue
     [void](Start-DelayedCall 'resume' 2000 { Request-StatusRefresh $false })
@@ -21,8 +22,15 @@ function Resume-AfterSleep {
 
 function Close-ForSessionEnd {
     # Windows gives a program about 5 seconds: give charging back first (3 s at most), without any window.
-    if ($script:ExitRequested) { return }
-    $script:ExitRequested = $true
+    if ($script:ExitRequested -or $script:SessionEnding) { return }
+    # Another program may still stop the shutdown and Windows does not tell. If this program is alive a minute later, it goes on.
+    $script:SessionEnding = $true
+    [void](Start-DelayedCall 'session-end' 60000 {
+        $script:SessionEnding = $false
+        Write-AppLog 'Windows did not close the program: monitoring goes on'
+        $script:TrackerLastStart = [DateTime]::MinValue
+        Request-StatusRefresh $false
+    })
     $watch = [Diagnostics.Stopwatch]::StartNew()
     foreach ($serial in @($script:Recovery.Keys)) {
         $left = 3000 - $watch.ElapsedMilliseconds

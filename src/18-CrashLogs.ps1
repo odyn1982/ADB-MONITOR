@@ -72,7 +72,6 @@ function Start-CrashWatcher([string]$serial) {
         $script:CrashSerial = $serial
         $script:CrashDecoder = [Text.Encoding]::UTF8.GetDecoder()
         $script:CrashStart = Get-Date
-        $script:CrashBuffer = ""
         $script:CrashProc = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" logcat -b crash -v threadtime -T 1" -RedirectStandardOutput $script:CrashOut -RedirectStandardError $script:CrashErr -WindowStyle Hidden -PassThru
         if ($script:CrashProc) { $null = $script:CrashProc.Handle }
     } catch {

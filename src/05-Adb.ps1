@@ -124,7 +124,7 @@ function New-WaitForm([string]$name) {
 function Update-WaitForm($w) {
     $ms = $w.Clock.ElapsedMilliseconds
     if (Test-OperationDone $w.Op $w.IsProcess) { $w.Form.DialogResult = 'OK' }
-    elseif ($ms -ge $w.Limit) { $w.Form.DialogResult = 'Cancel' }
+    elseif ($ms -ge $w.Limit) { $w.Form.DialogResult = 'Retry' }
     elseif ($ms -ge 3000) { $w.Form.Tag.Visible = $true }
     if ($ms -ge 700 -and $w.Form.Opacity -lt 1) { $w.Form.Opacity = 1 }
 }
@@ -150,7 +150,8 @@ function Wait-UiOperation($operation, [int]$timeoutMs, [string]$name = '', [swit
         $tick.Add_Tick({ param($s, $e) Update-WaitForm $s.Tag })
         $tick.Start()
         $result = Show-AppDialog $form
-        if ($result -eq 'Abort') { $script:UiCancelled = $true }
+        # Abort: the button; Cancel: the X of the window; Retry: the time is over.
+        if ($result -in 'Abort', 'Cancel') { $script:UiCancelled = $true }
         return ($result -eq 'OK')
     } finally {
         $tick.Dispose()
@@ -278,7 +279,9 @@ function Read-BgFileText([string]$path) {
 function Test-AdbTransferOk($result) {
     if ($null -eq $result) { return $false }
     $txt = [string]$result.Text
-    return (($null -ne $result.ExitCode -and $result.ExitCode -eq 0) -and $txt -match '(?i)\b(pushed|pulled)\b' -and $txt -notmatch '(?i)\berror:|failed to|no devices|device offline|not found')
+    # The line with the result starts with the name of the file, which may contain any words.
+    $rest = @($txt -split "`n" | Where-Object { $_ -notmatch '(?i)\d+ files? (pushed|pulled)\b' }) -join "`n"
+    return (($null -ne $result.ExitCode -and $result.ExitCode -eq 0) -and $txt -match '(?i)\b(pushed|pulled)\b' -and $rest -notmatch '(?i)\berror:|failed to|no devices|device offline|not found')
 }
 
 function Stop-AllBackgroundAdbTasks {
@@ -308,6 +311,8 @@ function Update-BackgroundAdbTasks {
             foreach ($path in @($task.OutFile,$task.ErrFile,$task.Ctx.Local) + @($task.Ctx.Targets)) {
                 if ($path -and [IO.File]::Exists($path)) { $bytes += [IO.FileInfo]::new($path).Length }
             }
+            # A copy to the phone prints nothing until its end; its processor time shows that it works.
+            if ($task.Kind -in 'push', 'apk', 'bundle') { try { $bytes += [long]$p.TotalProcessorTime.TotalMilliseconds } catch { Write-AppLog 'Job activity' $_ } }
             if ($bytes -ne $task.Bytes) { $task.Bytes = $bytes; $task.LastActivity = Get-Date }
             if ($task.Kind -ne 'sideload' -and ((Get-Date) - $task.LastActivity).TotalMinutes -gt 30) {
                 try { $p.Kill(); $task.Cancelled = $true } catch { Write-AppLog 'Job timeout' $_ }
@@ -325,8 +330,8 @@ function Update-BackgroundAdbTasks {
         $task.Proc = $null
         $task.Index++
         $stepFailed = $task.Cancelled -or -not $p -or ($task.StopOnError -and ($null -eq $exitCode -or $exitCode -ne 0))
-        if ($task.Index -lt $task.ArgList.Count -and $task.Ctx.Serial -and
-            ($task.Ctx.Serial -cne $script:ActiveSerial -or $task.Ctx.Generation -ne $script:Generation)) {
+        # Every step names its phone, so the work goes on while that phone is connected, active or not.
+        if ($task.Index -lt $task.ArgList.Count -and $task.Ctx.Serial -and @($script:ConnectedDevices | ForEach-Object { $_.Serial }) -cnotcontains $task.Ctx.Serial) {
             $stepFailed = $true
             $task.Cancelled = $true
         }

@@ -12,17 +12,27 @@ Add-Type -AssemblyName System.Drawing
 
 $regPath      = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ADBMonitor"
 $InstallerDir = Split-Path -Parent $env:BAT_FILE
-$InstallDir   = $null
 
-# 1) Folder next to this .bat (normal case), 2) InstallLocation from the registry, 3) default %LOCALAPPDATA%\ADBMonitor
-$candidates = @($InstallerDir)
-try { $candidates += (Get-ItemProperty -LiteralPath $regPath -Name "InstallLocation" -ErrorAction SilentlyContinue).InstallLocation } catch { $null = $_ }
-$candidates += (Join-Path $env:LOCALAPPDATA "ADBMonitor")
-foreach ($c in $candidates) {
-    if ($c -and (Test-Path -LiteralPath (Join-Path $c "adb_monitor.ps1"))) { $InstallDir = $c; break }
+function Select-UninstallDir([string]$batDir, [string]$registeredDir, [string]$defaultDir) {
+    # Normal case: the folder of this file. The unpacked download also contains this file, but the user
+    # means the installed copy then. IsInstalled: shortcuts, the entry in Windows and the settings in the
+    # user profile belong to this copy; those of another copy are never touched.
+    $installed = ''
+    foreach ($d in $registeredDir, $defaultDir) {
+        if (-not $installed -and $d -and (Test-Path -LiteralPath (Join-Path $d 'adb_monitor.ps1'))) { $installed = [System.IO.Path]::GetFullPath($d).TrimEnd('\') }
+    }
+    $here = [System.IO.Path]::GetFullPath($batDir).TrimEnd('\')
+    $isApp = Test-Path -LiteralPath (Join-Path $here 'adb_monitor.ps1')
+    $isPackage = Test-Path -LiteralPath (Join-Path $here 'Install_ADB_Monitor.bat')
+    $dir = if ($installed -and (-not $isApp -or $isPackage)) { $installed } else { $here }
+    return @{ Dir = $dir; IsInstalled = (-not $installed -or $dir -ieq $installed) }
 }
-if (-not $InstallDir) { $InstallDir = $InstallerDir }
-$InstallDir = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+
+$registered = ''
+try { $registered = [string](Get-ItemProperty -LiteralPath $regPath -Name "InstallLocation" -ErrorAction SilentlyContinue).InstallLocation } catch { $null = $_ }
+$target      = Select-UninstallDir $InstallerDir $registered (Join-Path $env:LOCALAPPDATA "ADBMonitor")
+$InstallDir  = $target.Dir
+$IsInstalled = $target.IsInstalled
 
 # Safety: never treat a drive root or a user/system folder as the application folder
 function Test-SafeAppDir([string]$dir) {
@@ -86,6 +96,8 @@ $T = if ($Lang -eq "PL") {
         Title       = "Deinstalator ADB Monitor v3.0.0"
         Confirm     = "Czy na pewno chcesz odinstalować ADB Monitor z folderu:`r`n$InstallDir`r`n`r`nZostaną usunięte skróty (Menu Start, Pulpit, Autostart), pliki programu, oraz wpis w programach Windows. Narzędzia zewnętrzne pozostaną na dysku."
         KeepCfg     = "Czy usunąć także ustawienia programu (język, limit ładowania, ścieżki narzędzi)?`r`n`r`nTAK = usuń program i ustawienia`r`nNIE = zachowaj ustawienia na przyszłość"
+        ConfirmCopy = "Usunąć tę kopię ADB Monitor?`r`n$InstallDir`r`n`r`nZainstalowany program, jego skróty i ustawienia zostaną bez zmian. Narzędzia zewnętrzne pozostaną na dysku."
+        StillOff    = "Według zapisu programu ładowanie telefonu jest nadal wstrzymane.`r`n`r`nNajlepiej uruchom ADB Monitor i wybierz: panel - Bateria - Wznów ładowanie.`r`n`r`nCzy mimo to odinstalować program teraz?"
         NotAppDir   = "Folder:`r`n$InstallDir`r`nnie wygląda na folder ADB Monitor (brak adb_monitor.ps1 lub folder systemowy / główny dysku).`r`n`r`nZostaną usunięte tylko skróty i wpis w programach Windows - żadne pliki nie zostaną skasowane.`r`n`r`nKontynuować?"
         Done        = "ADB Monitor został pomyślnie odinstalowany."
         Leftover    = "`r`n`r`nFolder zawiera inne pliki, więc nie został usunięty:`r`n$InstallDir"
@@ -95,6 +107,8 @@ $T = if ($Lang -eq "PL") {
         Title       = "ADB Monitor v3.0.0 Uninstaller"
         Confirm     = "Are you sure you want to uninstall ADB Monitor from:`r`n$InstallDir`r`n`r`nThis will remove Start Menu, Desktop, Startup shortcuts, the program files, and the Windows Apps entry. External tools will be preserved."
         KeepCfg     = "Do you also want to delete the settings (language, charge limit, tool paths)?`r`n`r`nYES = delete the program and its settings`r`nNO = keep the settings for later"
+        ConfirmCopy = "Remove this copy of ADB Monitor?`r`n$InstallDir`r`n`r`nThe installed program, its shortcuts and its settings stay as they are. External tools will be preserved."
+        StillOff    = "According to the program, charging of the phone is still paused.`r`n`r`nBetter start ADB Monitor and choose: panel - Battery - Resume charging.`r`n`r`nUninstall the program now anyway?"
         NotAppDir   = "The folder:`r`n$InstallDir`r`ndoes not look like an ADB Monitor folder (no adb_monitor.ps1, or a system / drive root folder).`r`n`r`nOnly shortcuts and the Windows Apps entry will be removed - no files will be deleted.`r`n`r`nContinue?"
         Done        = "ADB Monitor has been uninstalled successfully."
         Leftover    = "`r`n`r`nThe folder contains other files, so it was kept:`r`n$InstallDir"
@@ -104,7 +118,7 @@ $T = if ($Lang -eq "PL") {
 $yesNo = [System.Windows.Forms.MessageBoxButtons]::YesNo
 $qIcon = [System.Windows.Forms.MessageBoxIcon]::Question
 if ($appDirOk) {
-    $ans = [System.Windows.Forms.MessageBox]::Show($T.Confirm, $T.Title, $yesNo, $qIcon)
+    $ans = [System.Windows.Forms.MessageBox]::Show($(if ($IsInstalled) { $T.Confirm } else { $T.ConfirmCopy }), $T.Title, $yesNo, $qIcon)
 } else {
     $ans = [System.Windows.Forms.MessageBox]::Show($T.NotAppDir, $T.Title, $yesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
 }
@@ -125,33 +139,29 @@ if ($appDirOk) {
         [void][Windows.Forms.MessageBox]::Show($msg,'ADB Monitor')
         exit 1
     }
-    foreach ($dir in $InstallDir, $SettingsDir) {
+    foreach ($dir in $($InstallDir; if ($IsInstalled) { $SettingsDir })) {
         $recovery = Join-Path $dir 'charging-recovery.json'
-        if ([IO.File]::Exists($recovery) -and [IO.File]::ReadAllText($recovery).Trim() -ne '[]') {
-            $msg = if ($Lang -eq 'PL') { 'Ładowanie telefonu jest nadal wstrzymane. Uruchom ADB Monitor, podłącz telefon i wznów ładowanie, a potem odinstaluj program.' } else { 'Charging of the phone is still paused. Start ADB Monitor, connect the phone and resume charging, then uninstall the program.' }
-            [void][Windows.Forms.MessageBox]::Show($msg, 'ADB Monitor')
-            exit 1
-        }
+        if (-not [IO.File]::Exists($recovery) -or [IO.File]::ReadAllText($recovery).Trim() -eq '[]') { continue }
+        # "No" is the default answer; "Yes" is the way out when the note is wrong.
+        $still = [Windows.Forms.MessageBox]::Show($T.StillOff, $T.Title, $yesNo, [Windows.Forms.MessageBoxIcon]::Warning, [Windows.Forms.MessageBoxDefaultButton]::Button2)
+        if ($still -ne [Windows.Forms.DialogResult]::Yes) { exit 1 }
+        break
     }
 }
 
-# 2. Remove shortcuts
-Remove-Shortcuts ([Environment]::GetFolderPath("Desktop")) ([Environment]::GetFolderPath("Startup")) ([Environment]::GetFolderPath("Programs"))
-
-# 3. Remove HKCU Uninstall registry entry and the toast notification app id
-if (Test-Path -LiteralPath $regPath) {
-    Remove-Item -LiteralPath $regPath -Recurse -Force -ErrorAction SilentlyContinue
-}
-$toastKey = "HKCU:\Software\Classes\AppUserModelId\ADBMonitor.Tray"
-if (Test-Path -LiteralPath $toastKey) {
-    Remove-Item -LiteralPath $toastKey -Recurse -Force -ErrorAction SilentlyContinue
+# 2. Shortcuts, the entry in the Windows program list and the name used for notifications
+if ($IsInstalled) {
+    Remove-Shortcuts ([Environment]::GetFolderPath("Desktop")) ([Environment]::GetFolderPath("Startup")) ([Environment]::GetFolderPath("Programs"))
+    foreach ($key in $regPath, "HKCU:\Software\Classes\AppUserModelId\ADBMonitor.Tray") {
+        if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }
 
-# 3b. Settings and program data outside the program folder (ADBMonitor_data: up to 2.8.0, read-only program folder)
+# 3. Settings and program data outside the program folder (ADBMonitor_data: up to 2.8.0, read-only program folder)
 $dataFiles = @("uad_lists.json", "app_names.json", "adb_monitor_debug.log", "adb_monitor_debug.log.1")
 $settingsFiles = @("adb_monitor_config.txt", "adb_monitor_config.txt.damaged", "adb_path.txt", "scrcpy_path.txt", "ffmpeg_path.txt",
                    "gnirehtet_path.txt", "aapt2_path.txt", "bundletool_path.txt", "charging-recovery.json")
-foreach ($dir in $SettingsDir, (Join-Path $env:LOCALAPPDATA "ADBMonitor_data")) {
+foreach ($dir in $(if ($IsInstalled) { $SettingsDir; Join-Path $env:LOCALAPPDATA "ADBMonitor_data" })) {
     Remove-OwnFiles $dir $dataFiles
     if ($removeAll) { Remove-OwnFiles $dir $settingsFiles }
     Remove-EmptyFolder $dir

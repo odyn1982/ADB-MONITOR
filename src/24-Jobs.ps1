@@ -121,8 +121,17 @@ function Complete-CancelledChain($task, $results) {
     $ctx = $task.Ctx
     if ($task.Kind -eq 'recpull') { Remove-FileQuiet @($ctx.Local) }
     if ($task.Kind -eq 'apkpull') { Remove-ApkExport $ctx }
-    if ($task.Kind -eq 'push' -and $results.Count) { Remove-PartialPush $ctx ($results.Count - 1) }
-    $body = if ($task.Kind -eq 'recpull') { T 'RecPullKept' @((T 'OperationStopped'), $ctx.Remote) } else { Get-ChainDetail $task }
+    if ($task.Kind -eq 'push') {
+        $done = @($results | Where-Object { Test-AdbTransferOk $_ }).Count
+        if ($done) { Request-MediaScan $ctx $results }
+        # Only the file that was being copied; one that is complete stays.
+        if ($results.Count -and -not (Test-AdbTransferOk $results[-1])) { Remove-PartialPush $ctx ($results.Count - 1) }
+    }
+    $body = switch ($task.Kind) {
+        'recpull' { T 'RecPullKept' @((T 'OperationStopped'), $ctx.Remote) }
+        'push'    { T 'PushDoneBody' @($done, $task.ArgList.Count) }
+        default   { Get-ChainDetail $task }
+    }
     Complete-Job (T 'JobStopped' @((Get-JobName $task.Kind))) $body 'stopped'
 }
 
@@ -370,12 +379,7 @@ function Close-AppCleanly {
     $script:ExitRequested = $true
     foreach ($t in $timer, $script:BgTimer, $script:AsyncTimer) { if ($t) { $t.Stop() } }
     Stop-AsyncCalls '*'
-    foreach ($serial in @($script:Recovery.Keys)) {
-        if (-not (Resume-TrackedCharging $serial)) {
-            Write-AppLog 'Charging recovery pending'
-            Show-AppMessage "[$serial] $(T 'RestorePending')" 'ADB Monitor' 'Warning'
-        }
-    }
+    Restore-ChargingAtExit
     $steps = @(
         { Stop-DeviceTracker }, { Stop-CrashWatcher }, { Stop-AllToolRuns }, { Stop-Gnirehtet $false },
         { Stop-ToolProcess $script:OtgProcess; $script:OtgProcess = $null }, { Close-AppWindows },

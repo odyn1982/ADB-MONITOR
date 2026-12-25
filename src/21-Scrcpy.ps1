@@ -102,7 +102,7 @@ function Start-ScrcpyOtg {
     if (Test-JobsRunning) { Show-BusyMessage; return }
     if (-not (Confirm-SafeAction (T "OtgConfirm") "scrcpy OTG")) { return }
     # OTG needs exclusive USB access: everything that talks to adb pauses until scrcpy closes
-    Stop-AsyncCalls '*' 'adb'
+    Stop-AdbReads
     Stop-DeviceTracker
     Stop-CrashWatcher
     [void](Invoke-AdbUtf8 "kill-server" 4000)
@@ -150,6 +150,8 @@ function Complete-ScrcpyRecording($run) {
     $problem = Get-ScrcpyFailure $run
     $size = if ([IO.File]::Exists($run.File)) { [IO.FileInfo]::new($run.File).Length } else { 0 }
     if ($size -gt 1024) {
+        # Ended by force: an MP4 file may miss its end and not play.
+        if ($run.Killed -and $run.File -like '*.mp4') { $problem = T 'RecCutShort' }
         $body = T "RecSavedBody" @((Split-Path $run.File -Leaf), (Format-FileSize $size))
         if ($problem) { Complete-Job (T "RecSavedTitle") "$body $problem" 'warn' $run.File } else { Complete-Job (T "RecSavedTitle") $body 'ok' $run.File }
         return

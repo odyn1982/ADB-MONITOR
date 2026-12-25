@@ -16,6 +16,21 @@ function Test-SplitApkSet([string[]]$apkFiles) {
     return $false
 }
 
+function Expand-ZipEntry($entry, [string]$target) {
+    # Large packages take a while: the window keeps working and shows "Stop".
+    $from = $entry.Open()
+    $to = $null
+    try {
+        $to = [IO.File]::Open($target, 'CreateNew')
+        $copy = $from.CopyToAsync($to)
+        if (-not (Wait-UiOperation $copy 1800000 (T 'WaitUnpack'))) { throw (T 'OperationStopped') }
+        if ($copy.IsFaulted) { throw $copy.Exception.GetBaseException().Message }
+    } finally {
+        if ($to) { $to.Dispose() }
+        $from.Dispose()
+    }
+}
+
 function Expand-ApkContainer([string]$path) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $dir = Join-Path $env:TEMP ("adb_monitor_apks_" + [guid]::NewGuid().ToString("N"))
@@ -35,7 +50,7 @@ function Expand-ApkContainer([string]$path) {
             if ($e.FullName -ieq "toc.pb") { $hasToc = $true; continue }
             $isApk = ($e.Name -match '(?i)\.apk$')
             $obbPkg = $null
-            if ($e.FullName -match '(?i)(?:^|/)Android/obb/([A-Za-z0-9_.]+)/([^/]+\.obb)$') { $obbPkg = $matches[1] }
+            if ($e.FullName -match '(?i)(?:^|/)Android/obb/([A-Za-z0-9_.]+)/([A-Za-z0-9_.-]+\.obb)$') { $obbPkg = $matches[1] }
             if (-not $isApk -and -not $obbPkg) { continue }
             # Zip-slip safe: every entry is flattened to one file name inside our own temp folder
             $safe = ($e.FullName -replace '[\\/:*?"<>|]', '_')
@@ -43,7 +58,7 @@ function Expand-ApkContainer([string]$path) {
             if ($names.ContainsKey($safe) -or $total -gt 8GB -or $safe.Length -gt 180) { throw (T 'ArchiveLimit') }
             $names[$safe] = $true
             $dst = Join-Path $dir $safe
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dst, $false)
+            Expand-ZipEntry $e $dst
             if ($isApk) { $apks.Add($dst) } else { $obbs.Add(@{ Local = $dst; Pkg = $obbPkg; Name = $e.Name }) }
         }
         $complete = $true
@@ -61,7 +76,8 @@ function ConvertFrom-AaptBadging([string]$text) {
     foreach ($raw in ([string]$text -split "`r?`n")) {
         $ln = $raw.Trim()
         if ($ln -match "^package: name='([^']*)'") {
-            $info.Package = $matches[1]
+            # The name goes into a command for the phone, so it has to be a real package name.
+            $info.Package = if ($matches[1] -match '^[A-Za-z0-9_.]+$') { $matches[0] } else { '' }
             if ($ln -match "versionCode='([^']*)'") { $info.VersionCode = $matches[1] }
             if ($ln -match "versionName='([^']*)'") { $info.VersionName = $matches[1] }
         } elseif ($ln -match "^(?:minSdkVersion|sdkVersion):'([^']*)'") {

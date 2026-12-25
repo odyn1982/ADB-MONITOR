@@ -78,8 +78,8 @@ function Invoke-SmartPlug([bool]$on) {
 
 function Start-SmartPlugAsync([bool]$on, [scriptblock]$onDone, [hashtable]$ctx) {
     $call = New-ConfiguredPlugCall $on
-    if ($call.Error) { & $onDone @{ Success = $false; Error = $call.Error } $ctx; return }
-    if (-not (Start-HttpAsync 'plug' $call.Request 5000 $onDone $ctx)) { & $onDone @{ Success = $false; Error = (T 'PlugBusy') } $ctx }
+    if ($call.Error) { & $onDone @{ Success = $false; Error = $call.Error; NotSent = $true } $ctx; return }
+    if (-not (Start-HttpAsync 'plug' $call.Request 5000 $onDone $ctx)) { & $onDone @{ Success = $false; Error = (T 'PlugBusy'); NotSent = $true } $ctx }
 }
 
 $script:PlugTypes = @("None", "Shelly1", "Shelly2", "Tasmota", "HomeAssistant")
@@ -171,17 +171,21 @@ function Update-PlugFormFields($ui) {
     $ui.Error.Text = ''
 }
 
+function Test-PlugChange($ui) {
+    # A plug that is switched off now must be switched on before its address is replaced, or the user drops it.
+    if (-not @($script:Recovery.Values | Where-Object { $_.Kind -eq 'plug' }).Count) { return $true }
+    $v = Get-PlugFormValues $ui
+    if ($v.Type -eq $script:PlugType -and $v.Host -eq $script:PlugHost -and $v.Entity -ceq [string]$script:PlugEntity) { return $true }
+    return (Resolve-ChargeRecovery)
+}
+
 function Show-SmartPlugDialog {
-    if (@($script:Recovery.Values | Where-Object { $_.Kind -eq 'plug' }).Count) {
-        Show-Balloon 'ADB Monitor' (T 'RestorePending') ([Windows.Forms.ToolTipIcon]::Warning)
-        return
-    }
     $form = New-SmartPlugForm
     $ui = $form.Tag
     $ui.Type.Add_SelectedIndexChanged({ Update-PlugFormFields $ui })
     $testOff = New-AppButton (T "PlugTestOff") 'Secondary' { Start-PlugFormTest $ui $false }
     $testOn = New-AppButton (T "PlugTestOn") 'Secondary' { Start-PlugFormTest $ui $true }
-    $save = New-AppButton (T "BtnSave") 'Primary' { if (Test-PlugForm $ui) { $form.DialogResult = 'OK' } }
+    $save = New-AppButton (T "BtnSave") 'Primary' { if ((Test-PlugForm $ui) -and (Test-PlugChange $ui)) { $form.DialogResult = 'OK' } }
     $cancel = New-AppButton (T "BtnCancel")
     $cancel.DialogResult = 'Cancel'
     $form.Controls.Add((New-ButtonRow @($testOff, $testOn, $save, $cancel)))

@@ -111,8 +111,9 @@ Limit ładowania (domyślnie wyłączony)
   * Home Assistant wymaga adresu HTTPS z zaufanym certyfikatem. Token jest
     szyfrowany dla Twojego konta Windows.
   * Odcięcie w telefonie trwa do wznowienia albo do restartu telefonu. Program
-    wznawia ładowanie przy zamykaniu. Nie usuwaj pliku
-    charging-recovery.json, gdy ładowanie czeka na wznowienie.
+    wznawia ładowanie przy zamykaniu.
+  * Panel -> Bateria -> „Wznów ładowanie” włącza gniazdko także bez telefonu.
+    Gdy to się nie uda, a telefon się ładuje, możesz usunąć zapis o odcięciu.
 
 Podgląd i nagrywanie przez scrcpy
   * W menu ⋯ są: wygaszony ekran telefonu, tryb oszczędny, nagrywanie do MP4,

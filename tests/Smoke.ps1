@@ -114,6 +114,7 @@ $steps = @(
         try { [void](Show-AppDialog $form) } finally { $form.Dispose() } } }
     @{ Name = 'consent'; Do = { $script:UpdateCheckMode = 'ask'; $script:FirstRun = $false; Show-StartNotices; $script:UpdateCheckMode = 'off' } }
     @{ Name = 'update'; Do = { [void](Show-ChoiceDialog (T 'UpdTitle') (T 'UpdNewAvailAuto' @('9.9.9')) @(@{ Id = 'a'; Text = (T 'UpdBtnUpdate'); Kind = 'Primary' }, @{ Id = 'b'; Text = (T 'UpdBtnNotes') }, @{ Id = 'later'; Text = (T 'UpdBtnLater') }) 'later') } }
+    @{ Name = 'resume'; Do = { $script:Recovery['LAB0009'] = @{ Serial = 'LAB0009'; Kind = 'root'; Model = 'Pixel 8' }; try { Resume-ChargingByUser } finally { $script:Recovery.Clear() } } }
     @{ Name = 'report'; Do = { Show-ReportDialog (T 'DiagTitle') (Get-ShareableDiagnostics) } }
     @{ Name = 'steps'; Do = { $script:SmokePhone = $script:ActiveSerial; [IO.File]::WriteAllText((Join-Path $App 'tools\adb\devices.txt'), "List of devices attached`n`n") } }
     @{ Name = 'steps-shot'; Wait = 9000; Do = { Update-Panel $script:PanelForm.Tag; Add-PanelPicture 'panel-nophone'; if ($script:ActiveSerial) { $smoke.Problems.Add('the phone did not disappear') } } }

@@ -111,8 +111,9 @@ Charge limit (off by default)
   * Home Assistant needs an HTTPS address with a trusted certificate. The token
     is encrypted for your Windows account.
   * A cut-off on the phone lasts until you resume charging or restart the
-    phone. The program resumes charging when it exits. Do not delete
-    charging-recovery.json while charging waits to be resumed.
+    phone. The program resumes charging when it exits.
+  * Panel -> Battery -> "Resume charging" also switches the plug on without the
+    phone. If that fails and the phone charges, you can remove the note.
 
 Mirroring and recording with scrcpy
   * The ⋯ menu has: phone screen off, low bandwidth, recording to MP4, picture

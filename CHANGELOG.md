@@ -35,8 +35,17 @@ Wydanie po [audycie wersji 2.8.0](docs/AUDIT_2.8.0_PL.md). Każde ustalenie i je
 - Zamknięcie w trakcie zadania pyta, czy poczekać, czy przerwać.
 - Aktualizacja po przerwaniu wraca do działającej wersji, a pobrany plik jest sprawdzany przed użyciem.
 - Menedżer aplikacji nie myli pakietów i nie ukrywa niepełnej listy z telefonu.
-- Skróty z Menu Start znikają przy odinstalowaniu.
+- Skróty z Menu Start znikają przy odinstalowaniu. Deinstalator z rozpakowanej paczki usuwa
+  zainstalowany program, a deinstalator kopii przenośnej nie rusza zainstalowanej.
+- Podłączenie drugiego telefonu nie przerywa kopiowania na pierwszy. Długie kopiowanie nie jest
+  przerywane po 30 minutach, a skopiowany w całości plik nie znika po przerwaniu zadania.
+- Gdy odcięcie ładowania nie działa, program ostrzega po minucie. Wyłączone gniazdko można włączyć
+  także bez telefonu.
 - Wydania nie są już usuwane przez cotygodniowe porządki.
+
+### Bezpieczeństwo
+
+- Nazwa pakietu z pliku APK jest sprawdzana, zanim trafi do polecenia dla telefonu.
 
 ### Projekt
 

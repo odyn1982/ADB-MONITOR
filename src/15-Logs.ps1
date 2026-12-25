@@ -176,10 +176,13 @@ function Stop-LiveLogcat([bool]$autoStopped = $false) {
 # --- Kernel log and the full bug report ---
 function Read-DmesgText([string]$serial) {
     # Empty when Android refuses: usually only a rooted phone gives this log.
+    # A real log is long and may contain the same words, so only errors and very short answers are searched.
     $refused = 'Operation not permitted|Permission denied|klogctl|not found|inaccessible'
     foreach ($c in 'shell dmesg', 'shell "su -c dmesg"') {
         $res = Invoke-AdbUtf8 "-s `"$serial`" $c" 15000
-        if ($res.Output -and $res.Output.Trim() -and "$($res.Output) $($res.Error)" -notmatch $refused) { return $res.Output }
+        $out = [string]$res.Output
+        $answer = [string]$res.Error + $(if ($out.Length -lt 400) { " $out" })
+        if ($out.Trim() -and $answer -notmatch $refused) { return $out }
     }
     return ''
 }

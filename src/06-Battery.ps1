@@ -292,17 +292,114 @@ function Read-ChargeRecovery {
         $script:Recovery = @{}
         $script:RecoveryBlocked = $true
         Write-AppLog 'Unreadable charging state' $_
-        Show-Balloon 'ADB Monitor' (T 'RestorePending') ([Windows.Forms.ToolTipIcon]::Warning)
+        Show-Balloon 'ADB Monitor' (T 'RecoveryDamaged') ([Windows.Forms.ToolTipIcon]::Warning)
     }
 }
 
 function Set-ChargeRecovery([string]$serial,[string]$kind) {
     if ($script:RecoveryBlocked -or $script:Recovery.ContainsKey($serial)) { return $false }
     if ($kind -eq 'plug' -and @($script:Recovery.Values | Where-Object { $_.Kind -eq 'plug' }).Count) { return $false }
-    $script:Recovery[$serial] = @{Serial=$serial; Kind=$kind; HostName=$script:PlugHost; Entity=$script:PlugEntity; Type=$script:PlugType}
+    $script:Recovery[$serial] = @{Serial=$serial; Kind=$kind; Model=[string]$script:ActiveModel; HostName=$script:PlugHost; Entity=$script:PlugEntity; Type=$script:PlugType}
     if (Save-ChargeRecovery) { return $true }
     $script:Recovery.Remove($serial)
     return $false
+}
+
+function Remove-ChargeRecovery([string]$serial) {
+    $entry = $script:Recovery[$serial]
+    $script:Recovery.Remove($serial)
+    if (Save-ChargeRecovery) { return $true }
+    $script:Recovery[$serial] = $entry
+    return $false
+}
+
+# --- Notes about a phone that is not connected, and the way out when charging cannot be given back ---
+function Get-PhoneKey([string]$serial) {
+    # What stays the same when a phone reconnects: Wi-Fi debugging changes the port, a cable shows the bare serial number.
+    if ($serial -match '^adb-(.+)-[A-Za-z0-9]+(?: \(\d+\))?\._adb-tls-connect\._tcp\.?$') { return $matches[1] }
+    return ($serial -replace ':\d+$', '')
+}
+
+function Update-RecoverySerial([string]$serial, [string]$model) {
+    # The same phone under a new address takes its note along.
+    if (-not $serial -or $script:Recovery.ContainsKey($serial)) { return }
+    foreach ($old in @($script:Recovery.Keys)) {
+        $entry = $script:Recovery[$old]
+        if ((Get-PhoneKey $old) -cne (Get-PhoneKey $serial) -or ($entry.Model -and $entry.Model -ne $model)) { continue }
+        $script:Recovery.Remove($old)
+        $entry.Serial = $serial
+        $script:Recovery[$serial] = $entry
+        if (-not (Save-ChargeRecovery)) { Write-AppLog "Charging note of $old was not renamed" }
+        return
+    }
+}
+
+function Get-RecoveryName($entry) {
+    if ($entry.Model) { return [string]$entry.Model }
+    return [string]$entry.Serial
+}
+
+function Get-RecoveryNotice($entry) {
+    return (T $(if ($entry.Kind -eq 'plug') { 'RestorePlugOther' } else { 'RestoreRootOther' }) @((Get-RecoveryName $entry)))
+}
+
+function Request-RecoveryNotice {
+    # Waits a moment: the phone may only have been reconnected.
+    if (-not $script:Recovery.Count) { return }
+    [void](Start-DelayedCall 'recovery-notice' 15000 {
+        foreach ($entry in @($script:Recovery.Values)) {
+            if ($entry.Serial -cne $script:ActiveSerial) { Show-Balloon 'ADB Monitor' (Get-RecoveryNotice $entry) ([Windows.Forms.ToolTipIcon]::Warning) }
+        }
+    })
+}
+
+function Clear-DamagedRecovery {
+    # The unreadable file is kept under another name; from now on cut-offs can be written down again.
+    try {
+        [IO.File]::Copy($script:RecoveryFile, "$($script:RecoveryFile).damaged", $true)
+        [IO.File]::Delete($script:RecoveryFile)
+        $script:RecoveryBlocked = $false
+        return $true
+    } catch { Write-AppLog 'Damaged charging state' $_; return $false }
+}
+
+function Get-RecoveryProblem($entry, $result) {
+    $name = Get-RecoveryName $entry
+    if ($entry.Kind -eq 'root') { return (T $(if ($entry.Serial -ceq $script:ActiveSerial) { 'ResumeRootFailed' } else { 'ResumeRootAway' }) @($name)) }
+    return (T 'ResumePlugFailed' @($entry.HostName, $name, $result))
+}
+
+function Resolve-ChargeRecovery {
+    # Gives charging back to every phone. If that is impossible, the user decides whether the note is still needed.
+    # Returns $true when nothing is left to give back.
+    $forget = @{ Id = 'forget'; Text = (T 'ResumeForget') }
+    $close = @{ Id = ''; Text = (T 'BtnClose') }
+    if ($script:RecoveryBlocked) {
+        if ((Show-ChoiceDialog (T 'BatPrefix') (T 'RecoveryDamaged') @($forget, $close) '') -ne 'forget') { return $false }
+        if (-not (Clear-DamagedRecovery)) { return $false }
+    }
+    foreach ($serial in @($script:Recovery.Keys)) {
+        while ($script:Recovery.ContainsKey($serial)) {
+            if (Resume-TrackedCharging $serial) {
+                Show-Balloon (T 'ResumeDoneTitle') (T 'ResumeDoneBody') ([Windows.Forms.ToolTipIcon]::Info)
+                continue
+            }
+            $text = Get-RecoveryProblem $script:Recovery[$serial] $script:ResumeError
+            $pick = Show-ChoiceDialog (T 'BatPrefix') $text @(@{ Id = 'retry'; Text = (T 'ResumeRetry'); Kind = 'Primary' }, $forget, $close) ''
+            if ($pick -eq 'forget' -and (Complete-ResumeCharging $serial)) { continue }
+            if ($pick -ne 'retry') { return $false }
+        }
+    }
+    return $true
+}
+
+function Restore-ChargingAtExit {
+    foreach ($serial in @($script:Recovery.Keys)) {
+        $entry = $script:Recovery[$serial]
+        if (Resume-TrackedCharging $serial) { continue }
+        Write-AppLog 'Charging recovery pending'
+        Show-AppMessage (T $(if ($entry.Kind -eq 'plug') { 'ExitPlugOff' } else { 'ExitRootOff' }) @((Get-RecoveryName $entry))) 'ADB Monitor' 'Warning'
+    }
 }
 
 function Get-ResumeEntry([string]$serial) {
@@ -317,9 +414,8 @@ function Get-ResumeEntry([string]$serial) {
 }
 
 function Complete-ResumeCharging([string]$serial) {
-    $entry = $script:Recovery[$serial]
-    $script:Recovery.Remove($serial)
-    if (-not (Save-ChargeRecovery)) { $script:Recovery[$serial] = $entry; return $false }
+    if (-not (Remove-ChargeRecovery $serial)) { return $false }
+    $script:ChargeCutTime = $null
     $script:ChargeCutoffActive = $false
     $script:ChargeCutoffSerial = $null
     $script:ChargeLimitNotified = $false
@@ -331,9 +427,14 @@ function Complete-ResumeCharging([string]$serial) {
 
 function Resume-TrackedCharging([string]$serial) {
     # Used by menu commands and at exit, when the result is needed at once.
+    $script:ResumeError = ''
     $entry = Get-ResumeEntry $serial
-    if ($null -eq $entry) { return $false }
-    $ok = if ($entry.Kind -eq 'plug') { (Invoke-SmartPlug $true).Ok } else { (Set-PhoneChargingState $serial $true).Success }
+    if ($null -eq $entry) { $script:ResumeError = T 'PlugChanged'; return $false }
+    if ($entry.Kind -eq 'plug') {
+        $reply = Invoke-SmartPlug $true
+        $script:ResumeError = $reply.Msg
+        $ok = $reply.Ok
+    } else { $ok = (Set-PhoneChargingState $serial $true).Success }
     if (-not $ok) { return $false }
     return (Complete-ResumeCharging $serial)
 }
@@ -396,8 +497,16 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
         $threshold = if ($script:ChargeCutoffReconnect) { $limit - 1 } else { $limit - 5 }
         $mayResume = ($entry.Kind -eq 'root' -or $script:PlugAutoOn)
         if ($limit -le 0 -or ($batInfo.Level -le $threshold -and $mayResume)) { Start-ResumeCharging $serial; return }
-        # A recorded cut-off that did not work must not silence the alarm: the phone is still charging.
-        if (-not $batInfo.IsCharging) { return }
+        # Charging has really stopped. If it starts again (another charger), the limit has to work once more.
+        if (-not $batInfo.IsCharging) { $script:ChargeCutTime = $null; $script:ChargeLimitNotified = $false; return }
+        # A cut-off that was confirmed but changed nothing must not silence the alarm.
+        if ($script:ChargeCutTime -and $batInfo.Level -ge $limit) {
+            if (((Get-Date) - $script:ChargeCutTime).TotalSeconds -ge 60) {
+                $script:ChargeCutTime = $null
+                Complete-ChargeAlarm @{ Serial = $serial; Level = $batInfo.Level; Limit = $limit; Reasons = @('NO_EFFECT') }
+            }
+            return
+        }
     } else { $script:ChargeCutoffReconnect = $false }
 
     if (-not $batInfo.IsCharging -and -not $batInfo.IsFull) { $script:ChargeLimitNotified = $false; return }
@@ -425,6 +534,7 @@ function Get-CutReasonText([string]$reason) {
         'UNSUPPORTED' { return (T 'CutReasonUnsupported') }
         'TIMEOUT'     { return (T 'CutReasonTimeout') }
         'NOT_SAVED'   { return (T 'CutReasonNotSaved') }
+        'NO_EFFECT'   { return (T 'CutReasonNoEffect') }
         'UNKNOWN'     { return (T 'CutReasonUnknown') }
         default       { return $reason }
     }
@@ -448,16 +558,14 @@ function Start-ChargeCut([hashtable]$ctx) {
 
 function Complete-RootCut($cut, [hashtable]$ctx) {
     if ($cut.Success) {
+        $script:ChargeCutTime = Get-Date
         $script:ChargeCutoffActive = $true
         $script:ChargeCutoffSerial = $ctx.Serial
         Show-Balloon (T "LimitReachedTitle" @($ctx.Limit)) (T "LimitReachedRootBody" @($ctx.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
         return
     }
     $ctx.Reasons += $cut.Reason
-    if ($cut.Untouched -and -not $ctx.Recorded) {
-        $script:Recovery.Remove($ctx.Serial)
-        if (Save-ChargeRecovery) { Start-PlugCut $ctx; return }
-    }
+    if ($cut.Untouched -and -not $ctx.Recorded -and (Remove-ChargeRecovery $ctx.Serial)) { Start-PlugCut $ctx; return }
     # The phone may have been cut off without confirming it: the note stays and only the alarm follows.
     Complete-ChargeAlarm $ctx
 }
@@ -474,10 +582,13 @@ function Start-PlugCut([hashtable]$ctx) {
 
 function Complete-PlugCut($reply, [hashtable]$ctx) {
     if ($reply.Success) {
+        $script:ChargeCutTime = Get-Date
         Show-Balloon (T "LimitReachedTitle" @($ctx.Limit)) (T "PlugOffBody" @($ctx.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
         return
     }
     $ctx.Reasons += (T 'CutReasonPlug' @($reply.Error))
+    # The plug was never reached or refused the command: it is still on, so there is nothing to give back later.
+    if (-not $ctx.Recorded -and ($reply.NotSent -or ($reply.Status -ge 400 -and $reply.Status -lt 500))) { [void](Remove-ChargeRecovery $ctx.Serial) }
     Complete-ChargeAlarm $ctx
 }
 

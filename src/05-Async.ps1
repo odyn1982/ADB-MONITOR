@@ -122,6 +122,12 @@ function Stop-AsyncCalls([string]$keyPattern = '*', [string]$kind = '') {
     }
 }
 
+function Stop-AdbReads {
+    # Before a restart of ADB or after sleep. An interrupted cut-off has no result: it must be tried again.
+    if (Test-AsyncPending 'charge') { $script:ChargeLimitNotified = $false }
+    Stop-AsyncCalls '*' 'adb'
+}
+
 function Test-CallTarget($ctx) {
     # A result that belongs to a phone which is no longer the active one is dropped.
     return ($ctx.Serial -and $ctx.Serial -ceq $script:ActiveSerial -and $ctx.Generation -eq $script:Generation)
@@ -155,11 +161,14 @@ function Send-HttpRequest([hashtable]$request, [int]$timeoutMs) {
 }
 
 function Get-HttpReply($task) {
-    $reply = @{ Success = $false; Status = 0; Text = ''; Error = ''; TimedOut = $false }
+    $reply = @{ Success = $false; Status = 0; Text = ''; Error = ''; TimedOut = $false; NotSent = $false }
     if ($task.IsCanceled) { $reply.TimedOut = $true; $reply.Error = T 'HttpTimeout'; return $reply }
     if ($task.IsFaulted) {
         $ex = $task.Exception.GetBaseException()
         $reply.Error = $ex.Message
+        # No connection at all: the other side cannot have carried out the request.
+        $reply.NotSent = ($ex -is [Net.Sockets.SocketException] -and [string]$ex.SocketErrorCode -in 'ConnectionRefused', 'HostNotFound', 'HostUnreachable', 'NetworkUnreachable', 'NoData') -or
+            ($ex -is [Net.WebException] -and [string]$ex.Status -eq 'NameResolutionFailure')
         return $reply
     }
     $res = $task.Result

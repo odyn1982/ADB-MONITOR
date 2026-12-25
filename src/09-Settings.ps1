@@ -15,7 +15,8 @@ function New-GeneralPage($ui) {
     $ui.Autostart = New-AppCheckBox (T 'MenuAutostart') (Test-WindowsAutostart)
     $ui.Toasts = New-AppCheckBox (T 'MenuToasts') $script:UseToasts
     $ui.Advanced = New-AppCheckBox (T 'SetAdvanced') $script:ShowAdvanced
-    $ui.Results = New-AppTextBox (T 'SetResults') (Get-ResultsDirectory)
+    # The chosen folder is shown even when its drive is not connected now, so that "Save" does not lose it.
+    $ui.Results = New-AppTextBox (T 'SetResults') $(if ($script:ResultsDir) { $script:ResultsDir } else { Get-ResultsDirectory })
     $ui.Results.ReadOnly = $true
     $pick = New-AppButton (T 'SetBrowse') 'Secondary' {
         param($s, $e)

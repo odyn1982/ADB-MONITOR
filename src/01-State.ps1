@@ -69,6 +69,8 @@ $script:ProbeFailures       = 0
 $script:AdbRestarts         = 0
 $script:AdbNextRestart      = [DateTime]::MinValue
 $script:AdbProblem          = ""
+$script:OfflineReads        = 0
+$script:ReselectPhone       = $false
 $script:LastAdbTimeout      = $null
 $script:LastProbeResult     = ""
 $script:LastErrorShown      = [DateTime]::MinValue
@@ -81,6 +83,8 @@ $script:BatteryIsCharging   = $false
 $script:LastBatInfo         = $null
 $script:LastBatteryCheck    = [DateTime]::MinValue
 $script:ChargeLimitNotified = $false
+$script:ChargeCutTime       = $null
+$script:ResumeError         = ""
 $script:ChargeCutoffActive  = $false
 $script:ChargeCutoffSerial  = $null
 $script:ChargeCutoffReconnect = $false
@@ -138,6 +142,7 @@ $script:BgTimer             = $null
 $script:BgPolling           = $false
 $script:SelfUpdateRunning   = $false
 $script:ExitRequested       = $false
+$script:SessionEnding       = $false
 $script:CloseWhenDone       = $false
 
 # User interface
@@ -198,6 +203,8 @@ function Move-LegacySettings([string]$fromDir, [string]$toDir) {
         if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $new)) {
             [System.IO.File]::Copy($old, $new)
             $copied++
+            # A note about switched-off charging may exist only once: the uninstaller looks for it in both folders.
+            if ($name -eq 'charging-recovery.json') { [System.IO.File]::Delete($old) }
         }
     }
     return $copied

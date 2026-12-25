@@ -105,6 +105,8 @@ $script:ProbeFailures       = 0
 $script:AdbRestarts         = 0
 $script:AdbNextRestart      = [DateTime]::MinValue
 $script:AdbProblem          = ""
+$script:OfflineReads        = 0
+$script:ReselectPhone       = $false
 $script:LastAdbTimeout      = $null
 $script:LastProbeResult     = ""
 $script:LastErrorShown      = [DateTime]::MinValue
@@ -117,6 +119,8 @@ $script:BatteryIsCharging   = $false
 $script:LastBatInfo         = $null
 $script:LastBatteryCheck    = [DateTime]::MinValue
 $script:ChargeLimitNotified = $false
+$script:ChargeCutTime       = $null
+$script:ResumeError         = ""
 $script:ChargeCutoffActive  = $false
 $script:ChargeCutoffSerial  = $null
 $script:ChargeCutoffReconnect = $false
@@ -174,6 +178,7 @@ $script:BgTimer             = $null
 $script:BgPolling           = $false
 $script:SelfUpdateRunning   = $false
 $script:ExitRequested       = $false
+$script:SessionEnding       = $false
 $script:CloseWhenDone       = $false
 
 # User interface
@@ -234,6 +239,8 @@ function Move-LegacySettings([string]$fromDir, [string]$toDir) {
         if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $new)) {
             [System.IO.File]::Copy($old, $new)
             $copied++
+            # A note about switched-off charging may exist only once: the uninstaller looks for it in both folders.
+            if ($name -eq 'charging-recovery.json') { [System.IO.File]::Delete($old) }
         }
     }
     return $copied
@@ -423,6 +430,20 @@ $script:Strings = @{
         SessionOnly              = "Nie udało się zapisać ustawień w {0}. Zmiany znikną po zamknięciu programu."
         BusyJobs                 = "Trwa: {0}. Możesz poczekać albo przerwać to w panelu zadań."
         RestorePending           = "Ładowanie tego telefonu zostało wcześniej odcięte. Sprawdź zasilanie i wybierz: panel ▸ Bateria ▸ Wznów ładowanie."
+        RestorePlugOther         = "Gniazdko z ładowarką jest wyłączone od osiągnięcia limitu, a telefon {0} nie jest połączony. Aby je włączyć, wybierz: panel ▸ Bateria ▸ Wznów ładowanie."
+        RestoreRootOther         = "Ładowanie telefonu {0} jest odcięte, a telefon nie jest połączony. Podłącz go i wybierz: panel ▸ Bateria ▸ Wznów ładowanie."
+        RecoveryDamaged          = "Nie można odczytać zapisu o odciętym ładowaniu, więc nowe odcięcia są wstrzymane. Sprawdź, czy telefon się ładuje, i wybierz: panel ▸ Bateria ▸ Wznów ładowanie."
+        ResumePlugFailed         = "Nie udało się włączyć gniazdka {0} ({2}). Włącz je ręcznie albo sprawdź sieć i spróbuj ponownie.`r`n`r`nJeśli telefon {1} już się ładuje, możesz usunąć ten zapis."
+        ResumeRootFailed         = "Telefon {0} nie potwierdził włączenia ładowania. Sprawdź połączenie i zgodę na root. Pomaga też ponowne uruchomienie telefonu.`r`n`r`nJeśli telefon już się ładuje, możesz usunąć ten zapis."
+        ResumeRootAway           = "Ładowanie telefonu {0} jest odcięte. Podłącz ten telefon i spróbuj ponownie.`r`n`r`nJeśli telefon ładuje się normalnie, możesz usunąć ten zapis."
+        ResumeRetry              = "Spróbuj ponownie"
+        ResumeForget             = "Ładuje się — usuń zapis"
+        PlugChanged              = "w ustawieniach jest teraz inne gniazdko"
+        ExitPlugOff              = "Gniazdko z ładowarką telefonu {0} jest nadal wyłączone. Włącz je ręcznie. Program spróbuje ponownie po następnym uruchomieniu."
+        ExitRootOff              = "Ładowanie telefonu {0} jest nadal odcięte. Uruchom ponownie telefon albo podłącz go po następnym uruchomieniu programu."
+        CutReasonNoEffect        = "telefon ładuje się mimo odcięcia"
+        RecCutShort              = "Nagrywanie trzeba było przerwać siłą. Sprawdź, czy plik się odtwarza."
+        WaitUnpack               = "Rozpakowuję aplikację…"
         PickFiles                = "Wybierz pliki…"
         MtpChoice                = "Który telefon otworzyć?"
         ConnectRetry             = "Sparowano. Połączenie z {0} nie powiodło się. Sprawdź port połączenia."
@@ -432,7 +453,7 @@ $script:Strings = @{
         ConfirmInstall           = "Zainstalować {0} na {1}? Nie udało się sprawdzić, czy aplikacja pasuje do telefonu."
         ConfirmSplit             = "Te pliki to części jednej aplikacji. Zainstalować je razem?"
         DropSummary              = "Telefon: {0}`r`nAplikacje do instalacji: {1}`r`nInne pliki: {2} (trafią do folderu Download)"
-        ConfirmCopy              = "Skopiować na {1}?`r`nLiczba plików: {0}. Trafią do folderu Download."
+        ConfirmCopy              = "Skopiować na {1}?`r`nLiczba plików: {0}. Trafią do folderu Download. Pliki o tych samych nazwach zostaną zastąpione."
         ProcessDone              = "Proces zakończony"
         PinnedMissing            = "Nie widzę wybranego telefonu {0}"
         MenuJobs                 = "&Zadania i historia…"
@@ -1286,6 +1307,20 @@ $script:Strings = @{
         SessionOnly              = "Settings could not be saved in {0}. The changes will be lost when the program closes."
         BusyJobs                 = "In progress: {0}. You can wait or stop it in the jobs panel."
         RestorePending           = "Charging of this phone was cut off earlier. Check the power and choose: panel ▸ Battery ▸ Resume charging."
+        RestorePlugOther         = "The charger's plug has been off since the limit was reached, and the phone {0} is not connected. To switch it on, choose: panel ▸ Battery ▸ Resume charging."
+        RestoreRootOther         = "Charging of the phone {0} is cut off and the phone is not connected. Connect it and choose: panel ▸ Battery ▸ Resume charging."
+        RecoveryDamaged          = "The note about switched-off charging cannot be read, so new cut-offs are on hold. Check that the phone charges and choose: panel ▸ Battery ▸ Resume charging."
+        ResumePlugFailed         = "The plug {0} could not be switched on ({2}). Switch it on by hand, or check the network and try again.`r`n`r`nIf the phone {1} is charging, you can remove this note."
+        ResumeRootFailed         = "The phone {0} did not confirm that charging is on. Check the connection and the root permission. Restarting the phone also helps.`r`n`r`nIf the phone is charging, you can remove this note."
+        ResumeRootAway           = "Charging of the phone {0} is cut off. Connect this phone and try again.`r`n`r`nIf the phone charges normally, you can remove this note."
+        ResumeRetry              = "Try again"
+        ResumeForget             = "It charges — remove the note"
+        PlugChanged              = "another plug is set now"
+        ExitPlugOff              = "The charger's plug of the phone {0} is still off. Switch it on by hand. The program will try again after its next start."
+        ExitRootOff              = "Charging of the phone {0} is still cut off. Restart the phone, or connect it after the next start of the program."
+        CutReasonNoEffect        = "the phone keeps charging"
+        RecCutShort              = "The recording had to be ended by force. Check that the file plays."
+        WaitUnpack               = "Unpacking the app…"
         PickFiles                = "Choose files…"
         MtpChoice                = "Which phone should be opened?"
         ConnectRetry             = "Paired. Connection to {0} failed. Check the connection port."
@@ -1295,7 +1330,7 @@ $script:Strings = @{
         ConfirmInstall           = "Install {0} on {1}? Whether the app fits the phone could not be checked."
         ConfirmSplit             = "These files are parts of one app. Install them together?"
         DropSummary              = "Phone: {0}`r`nApps to install: {1}`r`nOther files: {2} (they go to the Download folder)"
-        ConfirmCopy              = "Copy to {1}?`r`nNumber of files: {0}. They go to the Download folder."
+        ConfirmCopy              = "Copy to {1}?`r`nNumber of files: {0}. They go to the Download folder. Files with the same names are replaced."
         ProcessDone              = "Process finished"
         PinnedMissing            = "The chosen phone {0} is not connected"
         MenuJobs                 = "&Jobs and history…"
@@ -2873,7 +2908,7 @@ function New-WaitForm([string]$name) {
 function Update-WaitForm($w) {
     $ms = $w.Clock.ElapsedMilliseconds
     if (Test-OperationDone $w.Op $w.IsProcess) { $w.Form.DialogResult = 'OK' }
-    elseif ($ms -ge $w.Limit) { $w.Form.DialogResult = 'Cancel' }
+    elseif ($ms -ge $w.Limit) { $w.Form.DialogResult = 'Retry' }
     elseif ($ms -ge 3000) { $w.Form.Tag.Visible = $true }
     if ($ms -ge 700 -and $w.Form.Opacity -lt 1) { $w.Form.Opacity = 1 }
 }
@@ -2899,7 +2934,8 @@ function Wait-UiOperation($operation, [int]$timeoutMs, [string]$name = '', [swit
         $tick.Add_Tick({ param($s, $e) Update-WaitForm $s.Tag })
         $tick.Start()
         $result = Show-AppDialog $form
-        if ($result -eq 'Abort') { $script:UiCancelled = $true }
+        # Abort: the button; Cancel: the X of the window; Retry: the time is over.
+        if ($result -in 'Abort', 'Cancel') { $script:UiCancelled = $true }
         return ($result -eq 'OK')
     } finally {
         $tick.Dispose()
@@ -3027,7 +3063,9 @@ function Read-BgFileText([string]$path) {
 function Test-AdbTransferOk($result) {
     if ($null -eq $result) { return $false }
     $txt = [string]$result.Text
-    return (($null -ne $result.ExitCode -and $result.ExitCode -eq 0) -and $txt -match '(?i)\b(pushed|pulled)\b' -and $txt -notmatch '(?i)\berror:|failed to|no devices|device offline|not found')
+    # The line with the result starts with the name of the file, which may contain any words.
+    $rest = @($txt -split "`n" | Where-Object { $_ -notmatch '(?i)\d+ files? (pushed|pulled)\b' }) -join "`n"
+    return (($null -ne $result.ExitCode -and $result.ExitCode -eq 0) -and $txt -match '(?i)\b(pushed|pulled)\b' -and $rest -notmatch '(?i)\berror:|failed to|no devices|device offline|not found')
 }
 
 function Stop-AllBackgroundAdbTasks {
@@ -3057,6 +3095,8 @@ function Update-BackgroundAdbTasks {
             foreach ($path in @($task.OutFile,$task.ErrFile,$task.Ctx.Local) + @($task.Ctx.Targets)) {
                 if ($path -and [IO.File]::Exists($path)) { $bytes += [IO.FileInfo]::new($path).Length }
             }
+            # A copy to the phone prints nothing until its end; its processor time shows that it works.
+            if ($task.Kind -in 'push', 'apk', 'bundle') { try { $bytes += [long]$p.TotalProcessorTime.TotalMilliseconds } catch { Write-AppLog 'Job activity' $_ } }
             if ($bytes -ne $task.Bytes) { $task.Bytes = $bytes; $task.LastActivity = Get-Date }
             if ($task.Kind -ne 'sideload' -and ((Get-Date) - $task.LastActivity).TotalMinutes -gt 30) {
                 try { $p.Kill(); $task.Cancelled = $true } catch { Write-AppLog 'Job timeout' $_ }
@@ -3074,8 +3114,8 @@ function Update-BackgroundAdbTasks {
         $task.Proc = $null
         $task.Index++
         $stepFailed = $task.Cancelled -or -not $p -or ($task.StopOnError -and ($null -eq $exitCode -or $exitCode -ne 0))
-        if ($task.Index -lt $task.ArgList.Count -and $task.Ctx.Serial -and
-            ($task.Ctx.Serial -cne $script:ActiveSerial -or $task.Ctx.Generation -ne $script:Generation)) {
+        # Every step names its phone, so the work goes on while that phone is connected, active or not.
+        if ($task.Index -lt $task.ArgList.Count -and $task.Ctx.Serial -and @($script:ConnectedDevices | ForEach-Object { $_.Serial }) -cnotcontains $task.Ctx.Serial) {
             $stepFailed = $true
             $task.Cancelled = $true
         }
@@ -3219,6 +3259,12 @@ function Stop-AsyncCalls([string]$keyPattern = '*', [string]$kind = '') {
     }
 }
 
+function Stop-AdbReads {
+    # Before a restart of ADB or after sleep. An interrupted cut-off has no result: it must be tried again.
+    if (Test-AsyncPending 'charge') { $script:ChargeLimitNotified = $false }
+    Stop-AsyncCalls '*' 'adb'
+}
+
 function Test-CallTarget($ctx) {
     # A result that belongs to a phone which is no longer the active one is dropped.
     return ($ctx.Serial -and $ctx.Serial -ceq $script:ActiveSerial -and $ctx.Generation -eq $script:Generation)
@@ -3252,11 +3298,14 @@ function Send-HttpRequest([hashtable]$request, [int]$timeoutMs) {
 }
 
 function Get-HttpReply($task) {
-    $reply = @{ Success = $false; Status = 0; Text = ''; Error = ''; TimedOut = $false }
+    $reply = @{ Success = $false; Status = 0; Text = ''; Error = ''; TimedOut = $false; NotSent = $false }
     if ($task.IsCanceled) { $reply.TimedOut = $true; $reply.Error = T 'HttpTimeout'; return $reply }
     if ($task.IsFaulted) {
         $ex = $task.Exception.GetBaseException()
         $reply.Error = $ex.Message
+        # No connection at all: the other side cannot have carried out the request.
+        $reply.NotSent = ($ex -is [Net.Sockets.SocketException] -and [string]$ex.SocketErrorCode -in 'ConnectionRefused', 'HostNotFound', 'HostUnreachable', 'NetworkUnreachable', 'NoData') -or
+            ($ex -is [Net.WebException] -and [string]$ex.Status -eq 'NameResolutionFailure')
         return $reply
     }
     $res = $task.Result
@@ -3651,17 +3700,114 @@ function Read-ChargeRecovery {
         $script:Recovery = @{}
         $script:RecoveryBlocked = $true
         Write-AppLog 'Unreadable charging state' $_
-        Show-Balloon 'ADB Monitor' (T 'RestorePending') ([Windows.Forms.ToolTipIcon]::Warning)
+        Show-Balloon 'ADB Monitor' (T 'RecoveryDamaged') ([Windows.Forms.ToolTipIcon]::Warning)
     }
 }
 
 function Set-ChargeRecovery([string]$serial,[string]$kind) {
     if ($script:RecoveryBlocked -or $script:Recovery.ContainsKey($serial)) { return $false }
     if ($kind -eq 'plug' -and @($script:Recovery.Values | Where-Object { $_.Kind -eq 'plug' }).Count) { return $false }
-    $script:Recovery[$serial] = @{Serial=$serial; Kind=$kind; HostName=$script:PlugHost; Entity=$script:PlugEntity; Type=$script:PlugType}
+    $script:Recovery[$serial] = @{Serial=$serial; Kind=$kind; Model=[string]$script:ActiveModel; HostName=$script:PlugHost; Entity=$script:PlugEntity; Type=$script:PlugType}
     if (Save-ChargeRecovery) { return $true }
     $script:Recovery.Remove($serial)
     return $false
+}
+
+function Remove-ChargeRecovery([string]$serial) {
+    $entry = $script:Recovery[$serial]
+    $script:Recovery.Remove($serial)
+    if (Save-ChargeRecovery) { return $true }
+    $script:Recovery[$serial] = $entry
+    return $false
+}
+
+# --- Notes about a phone that is not connected, and the way out when charging cannot be given back ---
+function Get-PhoneKey([string]$serial) {
+    # What stays the same when a phone reconnects: Wi-Fi debugging changes the port, a cable shows the bare serial number.
+    if ($serial -match '^adb-(.+)-[A-Za-z0-9]+(?: \(\d+\))?\._adb-tls-connect\._tcp\.?$') { return $matches[1] }
+    return ($serial -replace ':\d+$', '')
+}
+
+function Update-RecoverySerial([string]$serial, [string]$model) {
+    # The same phone under a new address takes its note along.
+    if (-not $serial -or $script:Recovery.ContainsKey($serial)) { return }
+    foreach ($old in @($script:Recovery.Keys)) {
+        $entry = $script:Recovery[$old]
+        if ((Get-PhoneKey $old) -cne (Get-PhoneKey $serial) -or ($entry.Model -and $entry.Model -ne $model)) { continue }
+        $script:Recovery.Remove($old)
+        $entry.Serial = $serial
+        $script:Recovery[$serial] = $entry
+        if (-not (Save-ChargeRecovery)) { Write-AppLog "Charging note of $old was not renamed" }
+        return
+    }
+}
+
+function Get-RecoveryName($entry) {
+    if ($entry.Model) { return [string]$entry.Model }
+    return [string]$entry.Serial
+}
+
+function Get-RecoveryNotice($entry) {
+    return (T $(if ($entry.Kind -eq 'plug') { 'RestorePlugOther' } else { 'RestoreRootOther' }) @((Get-RecoveryName $entry)))
+}
+
+function Request-RecoveryNotice {
+    # Waits a moment: the phone may only have been reconnected.
+    if (-not $script:Recovery.Count) { return }
+    [void](Start-DelayedCall 'recovery-notice' 15000 {
+        foreach ($entry in @($script:Recovery.Values)) {
+            if ($entry.Serial -cne $script:ActiveSerial) { Show-Balloon 'ADB Monitor' (Get-RecoveryNotice $entry) ([Windows.Forms.ToolTipIcon]::Warning) }
+        }
+    })
+}
+
+function Clear-DamagedRecovery {
+    # The unreadable file is kept under another name; from now on cut-offs can be written down again.
+    try {
+        [IO.File]::Copy($script:RecoveryFile, "$($script:RecoveryFile).damaged", $true)
+        [IO.File]::Delete($script:RecoveryFile)
+        $script:RecoveryBlocked = $false
+        return $true
+    } catch { Write-AppLog 'Damaged charging state' $_; return $false }
+}
+
+function Get-RecoveryProblem($entry, $result) {
+    $name = Get-RecoveryName $entry
+    if ($entry.Kind -eq 'root') { return (T $(if ($entry.Serial -ceq $script:ActiveSerial) { 'ResumeRootFailed' } else { 'ResumeRootAway' }) @($name)) }
+    return (T 'ResumePlugFailed' @($entry.HostName, $name, $result))
+}
+
+function Resolve-ChargeRecovery {
+    # Gives charging back to every phone. If that is impossible, the user decides whether the note is still needed.
+    # Returns $true when nothing is left to give back.
+    $forget = @{ Id = 'forget'; Text = (T 'ResumeForget') }
+    $close = @{ Id = ''; Text = (T 'BtnClose') }
+    if ($script:RecoveryBlocked) {
+        if ((Show-ChoiceDialog (T 'BatPrefix') (T 'RecoveryDamaged') @($forget, $close) '') -ne 'forget') { return $false }
+        if (-not (Clear-DamagedRecovery)) { return $false }
+    }
+    foreach ($serial in @($script:Recovery.Keys)) {
+        while ($script:Recovery.ContainsKey($serial)) {
+            if (Resume-TrackedCharging $serial) {
+                Show-Balloon (T 'ResumeDoneTitle') (T 'ResumeDoneBody') ([Windows.Forms.ToolTipIcon]::Info)
+                continue
+            }
+            $text = Get-RecoveryProblem $script:Recovery[$serial] $script:ResumeError
+            $pick = Show-ChoiceDialog (T 'BatPrefix') $text @(@{ Id = 'retry'; Text = (T 'ResumeRetry'); Kind = 'Primary' }, $forget, $close) ''
+            if ($pick -eq 'forget' -and (Complete-ResumeCharging $serial)) { continue }
+            if ($pick -ne 'retry') { return $false }
+        }
+    }
+    return $true
+}
+
+function Restore-ChargingAtExit {
+    foreach ($serial in @($script:Recovery.Keys)) {
+        $entry = $script:Recovery[$serial]
+        if (Resume-TrackedCharging $serial) { continue }
+        Write-AppLog 'Charging recovery pending'
+        Show-AppMessage (T $(if ($entry.Kind -eq 'plug') { 'ExitPlugOff' } else { 'ExitRootOff' }) @((Get-RecoveryName $entry))) 'ADB Monitor' 'Warning'
+    }
 }
 
 function Get-ResumeEntry([string]$serial) {
@@ -3676,9 +3822,8 @@ function Get-ResumeEntry([string]$serial) {
 }
 
 function Complete-ResumeCharging([string]$serial) {
-    $entry = $script:Recovery[$serial]
-    $script:Recovery.Remove($serial)
-    if (-not (Save-ChargeRecovery)) { $script:Recovery[$serial] = $entry; return $false }
+    if (-not (Remove-ChargeRecovery $serial)) { return $false }
+    $script:ChargeCutTime = $null
     $script:ChargeCutoffActive = $false
     $script:ChargeCutoffSerial = $null
     $script:ChargeLimitNotified = $false
@@ -3690,9 +3835,14 @@ function Complete-ResumeCharging([string]$serial) {
 
 function Resume-TrackedCharging([string]$serial) {
     # Used by menu commands and at exit, when the result is needed at once.
+    $script:ResumeError = ''
     $entry = Get-ResumeEntry $serial
-    if ($null -eq $entry) { return $false }
-    $ok = if ($entry.Kind -eq 'plug') { (Invoke-SmartPlug $true).Ok } else { (Set-PhoneChargingState $serial $true).Success }
+    if ($null -eq $entry) { $script:ResumeError = T 'PlugChanged'; return $false }
+    if ($entry.Kind -eq 'plug') {
+        $reply = Invoke-SmartPlug $true
+        $script:ResumeError = $reply.Msg
+        $ok = $reply.Ok
+    } else { $ok = (Set-PhoneChargingState $serial $true).Success }
     if (-not $ok) { return $false }
     return (Complete-ResumeCharging $serial)
 }
@@ -3755,8 +3905,16 @@ function Test-BatteryChargeLimit($batInfo, [string]$serial) {
         $threshold = if ($script:ChargeCutoffReconnect) { $limit - 1 } else { $limit - 5 }
         $mayResume = ($entry.Kind -eq 'root' -or $script:PlugAutoOn)
         if ($limit -le 0 -or ($batInfo.Level -le $threshold -and $mayResume)) { Start-ResumeCharging $serial; return }
-        # A recorded cut-off that did not work must not silence the alarm: the phone is still charging.
-        if (-not $batInfo.IsCharging) { return }
+        # Charging has really stopped. If it starts again (another charger), the limit has to work once more.
+        if (-not $batInfo.IsCharging) { $script:ChargeCutTime = $null; $script:ChargeLimitNotified = $false; return }
+        # A cut-off that was confirmed but changed nothing must not silence the alarm.
+        if ($script:ChargeCutTime -and $batInfo.Level -ge $limit) {
+            if (((Get-Date) - $script:ChargeCutTime).TotalSeconds -ge 60) {
+                $script:ChargeCutTime = $null
+                Complete-ChargeAlarm @{ Serial = $serial; Level = $batInfo.Level; Limit = $limit; Reasons = @('NO_EFFECT') }
+            }
+            return
+        }
     } else { $script:ChargeCutoffReconnect = $false }
 
     if (-not $batInfo.IsCharging -and -not $batInfo.IsFull) { $script:ChargeLimitNotified = $false; return }
@@ -3784,6 +3942,7 @@ function Get-CutReasonText([string]$reason) {
         'UNSUPPORTED' { return (T 'CutReasonUnsupported') }
         'TIMEOUT'     { return (T 'CutReasonTimeout') }
         'NOT_SAVED'   { return (T 'CutReasonNotSaved') }
+        'NO_EFFECT'   { return (T 'CutReasonNoEffect') }
         'UNKNOWN'     { return (T 'CutReasonUnknown') }
         default       { return $reason }
     }
@@ -3807,16 +3966,14 @@ function Start-ChargeCut([hashtable]$ctx) {
 
 function Complete-RootCut($cut, [hashtable]$ctx) {
     if ($cut.Success) {
+        $script:ChargeCutTime = Get-Date
         $script:ChargeCutoffActive = $true
         $script:ChargeCutoffSerial = $ctx.Serial
         Show-Balloon (T "LimitReachedTitle" @($ctx.Limit)) (T "LimitReachedRootBody" @($ctx.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
         return
     }
     $ctx.Reasons += $cut.Reason
-    if ($cut.Untouched -and -not $ctx.Recorded) {
-        $script:Recovery.Remove($ctx.Serial)
-        if (Save-ChargeRecovery) { Start-PlugCut $ctx; return }
-    }
+    if ($cut.Untouched -and -not $ctx.Recorded -and (Remove-ChargeRecovery $ctx.Serial)) { Start-PlugCut $ctx; return }
     # The phone may have been cut off without confirming it: the note stays and only the alarm follows.
     Complete-ChargeAlarm $ctx
 }
@@ -3833,10 +3990,13 @@ function Start-PlugCut([hashtable]$ctx) {
 
 function Complete-PlugCut($reply, [hashtable]$ctx) {
     if ($reply.Success) {
+        $script:ChargeCutTime = Get-Date
         Show-Balloon (T "LimitReachedTitle" @($ctx.Limit)) (T "PlugOffBody" @($ctx.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
         return
     }
     $ctx.Reasons += (T 'CutReasonPlug' @($reply.Error))
+    # The plug was never reached or refused the command: it is still on, so there is nothing to give back later.
+    if (-not $ctx.Recorded -and ($reply.NotSent -or ($reply.Status -ge 400 -and $reply.Status -lt 500))) { [void](Remove-ChargeRecovery $ctx.Serial) }
     Complete-ChargeAlarm $ctx
 }
 
@@ -4311,7 +4471,7 @@ $script:AppCommands = @{
     bathealth    = @{ Key = 'MenuBatHealth'; Run = { Show-BatteryHealthDialog } }
     popup        = @{ Key = 'MenuBatPopup'; Check = { $script:ChargeLimitPopup }; Run = { Switch-ChargePopup } }
     plug         = @{ Key = 'MenuPlug'; Run = { Show-SmartPlugDialog } }
-    resume       = @{ Key = 'MenuBatResume'; On = { $script:ActiveSerial -and $script:Recovery.ContainsKey($script:ActiveSerial) }; Run = { Resume-ChargingByUser } }
+    resume       = @{ Key = 'MenuBatResume'; On = { $script:Recovery.Count -gt 0 -or $script:RecoveryBlocked }; Run = { Resume-ChargingByUser } }
     cutoff       = @{ Key = 'MenuBatCutoff'; Adv = $true; Cap = 'HasRoot'; Tag = 'CapTagNoRoot'; Check = { $script:AutoChargeCutoff }; Run = { Switch-RootCutoff } }
     hook         = @{ Key = 'MenuBatHook'; Adv = $true; Run = { Edit-ChargeHook } }
 
@@ -4442,6 +4602,7 @@ function Show-OpenWindow {
 function Select-PhoneByUser([string]$serial, [string]$label) {
     # Empty serial = choose automatically (USB before Wi-Fi).
     $script:PreferredSerial = $serial
+    $script:ReselectPhone = $true
     $script:LastBatteryCheck = [DateTime]::MinValue
     $script:LastState = "retry"
     Request-StatusRefresh $false
@@ -4451,14 +4612,7 @@ function Select-PhoneByUser([string]$serial, [string]$label) {
 
 function Set-ChargeLimit([int]$value, [bool]$notifyUser = $true) {
     # Turning the limit off first gives charging back to every phone it was taken from.
-    if ($value -eq 0) {
-        foreach ($serial in @($script:Recovery.Keys)) {
-            if (-not (Resume-TrackedCharging $serial)) {
-                Show-Balloon 'ADB Monitor' (T 'RestorePending') ([Windows.Forms.ToolTipIcon]::Warning)
-                return $false
-            }
-        }
-    }
+    if ($value -eq 0 -and -not (Resolve-ChargeRecovery)) { return $false }
     $script:ChargeLimit = $value
     $script:ChargeLimitNotified = $false
     Save-MonitorConfig
@@ -4490,9 +4644,8 @@ function Edit-ChargeHook {
 }
 
 function Resume-ChargingByUser {
-    if (-not (Get-RequiredSerial (T "BatPrefix"))) { return }
-    if (Resume-TrackedCharging $script:ActiveSerial) { Show-Balloon (T "ResumeDoneTitle") (T "ResumeDoneBody") ([System.Windows.Forms.ToolTipIcon]::Info) }
-    else { Show-Balloon (T "BatPrefix") (T "RestorePending") ([System.Windows.Forms.ToolTipIcon]::Warning) }
+    # Works without the phone too: a smart plug can always be switched on.
+    [void](Resolve-ChargeRecovery)
 }
 
 function Show-BatteryNow {
@@ -5111,7 +5264,8 @@ function New-GeneralPage($ui) {
     $ui.Autostart = New-AppCheckBox (T 'MenuAutostart') (Test-WindowsAutostart)
     $ui.Toasts = New-AppCheckBox (T 'MenuToasts') $script:UseToasts
     $ui.Advanced = New-AppCheckBox (T 'SetAdvanced') $script:ShowAdvanced
-    $ui.Results = New-AppTextBox (T 'SetResults') (Get-ResultsDirectory)
+    # The chosen folder is shown even when its drive is not connected now, so that "Save" does not lose it.
+    $ui.Results = New-AppTextBox (T 'SetResults') $(if ($script:ResultsDir) { $script:ResultsDir } else { Get-ResultsDirectory })
     $ui.Results.ReadOnly = $true
     $pick = New-AppButton (T 'SetBrowse') 'Secondary' {
         param($s, $e)
@@ -5505,7 +5659,10 @@ function Push-FilesToPhone([string[]]$preselected = @()) {
     $argList = @()
     $leafs = @()
     foreach ($f in $files) {
-        $leaf = Split-Path ($f.TrimEnd('\')) -Leaf
+        $name = Split-Path ($f.TrimEnd('\')) -Leaf
+        $leaf = $name
+        # Two files with the same name from different folders: the second one gets a number.
+        for ($n = 2; $leafs -contains $leaf; $n++) { $leaf = "$([IO.Path]::GetFileNameWithoutExtension($name)) ($n)$([IO.Path]::GetExtension($name))" }
         $leafs += $leaf
         $argList += "-s `"$serial`" push `"$($f.TrimEnd('\'))`" `"/sdcard/Download/$leaf`""
     }
@@ -5571,7 +5728,7 @@ function Stop-ScreenRecord([bool]$autoStopped = $false) {
     $key = "rec:$($ctx.Remote)"
     if (-not (Start-AdbAsync $key $ctx.Command 4000 {
         param($reply, $ctx)
-        Start-DelayedCall "$($ctx.Remote):pull" 1500 { param($reply, $ctx) Start-RecordingPull $ctx } $ctx
+        Start-DelayedCall "rec:$($ctx.Remote):pull" 1500 { param($reply, $ctx) Start-RecordingPull $ctx } $ctx
     } $ctx)) { Start-RecordingPull $ctx }
 }
 
@@ -6067,7 +6224,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
 # --- Screenshot, APK selection, video conversion, phone information, APK export ---
 function Save-PhoneScreen([string]$serial, [string]$file) {
     # Binary copy straight to a file. Bounded: a phone that hangs must not block the program.
-    $psi = New-AdbStartInfo "-s `"$serial`" exec-out screencap -p"
+    $psi = New-AdbStartInfo "-s `"$serial`" exec-out `"screencap -p 2>/dev/null`""
     $psi.StandardOutputEncoding = $null
     $psi.RedirectStandardError = $false
     $psi.StandardErrorEncoding = $null
@@ -6082,6 +6239,13 @@ function Save-PhoneScreen([string]$serial, [string]$file) {
         if ($fs) { $fs.Dispose() }
         $p.Dispose()
     }
+}
+
+function Test-PngFile([string]$file) {
+    # Some phones answer with a text instead of a picture.
+    $head = New-Object byte[] 8
+    $fs = [IO.File]::OpenRead($file)
+    try { return ($fs.Length -gt 100 -and $fs.Read($head, 0, 8) -eq 8 -and [BitConverter]::ToString($head) -eq '89-50-4E-47-0D-0A-1A-0A') } finally { $fs.Dispose() }
 }
 
 function Copy-ImageToClipboard([string]$file) {
@@ -6103,7 +6267,7 @@ function Take-Screenshot {
     if (-not $serial) { return }
     $file = Join-Path (Get-ResultsDirectory) ("Screenshot_" + (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss_fff") + ".png")
     try {
-        if (-not (Save-PhoneScreen $serial $file) -or [IO.FileInfo]::new($file).Length -le 100) {
+        if (-not (Save-PhoneScreen $serial $file) -or -not (Test-PngFile $file)) {
             Remove-FileQuiet @($file)
             Complete-Job (T "ShotErrTitle") $(if ($script:UiCancelled) { T 'OperationStopped' } else { T "ShotErrEmpty" }) 'error'
             return
@@ -6811,10 +6975,13 @@ function Stop-LiveLogcat([bool]$autoStopped = $false) {
 # --- Kernel log and the full bug report ---
 function Read-DmesgText([string]$serial) {
     # Empty when Android refuses: usually only a rooted phone gives this log.
+    # A real log is long and may contain the same words, so only errors and very short answers are searched.
     $refused = 'Operation not permitted|Permission denied|klogctl|not found|inaccessible'
     foreach ($c in 'shell dmesg', 'shell "su -c dmesg"') {
         $res = Invoke-AdbUtf8 "-s `"$serial`" $c" 15000
-        if ($res.Output -and $res.Output.Trim() -and "$($res.Output) $($res.Error)" -notmatch $refused) { return $res.Output }
+        $out = [string]$res.Output
+        $answer = [string]$res.Error + $(if ($out.Length -lt 400) { " $out" })
+        if ($out.Trim() -and $answer -notmatch $refused) { return $out }
     }
     return ''
 }
@@ -6927,7 +7094,7 @@ function Stop-ToolProcess($p) {
 function Start-ToolRun([string]$kind, [string]$exe, [string]$arguments, [hashtable]$info) {
     $run = @{
         Id = [guid]::NewGuid().ToString('N'); Kind = $kind; Name = ''; File = ''; Source = ''; Serial = ''
-        HasWindow = $false; Started = Get-Date; Cancelled = $false; KillAt = $null; ExitCode = $null; ErrText = ''
+        HasWindow = $false; Started = Get-Date; Cancelled = $false; Killed = $false; KillAt = $null; ExitCode = $null; ErrText = ''
     }
     foreach ($k in $info.Keys) { $run[$k] = $info[$k] }
     $run.Proc = [System.Diagnostics.Process]::Start((New-ToolStartInfo $exe $arguments))
@@ -6949,10 +7116,10 @@ function Get-LastLine([string]$text) {
 }
 
 function Stop-ToolRun($run) {
-    # A window is asked to close first, so an MP4 file gets its ending; after 3 s the program is ended.
+    # A window is asked to close first, so an MP4 file gets its ending; after a few seconds the program is ended.
     $run.Cancelled = $true
     try {
-        if ($run.HasWindow -and $run.Proc.CloseMainWindow()) { $run.KillAt = (Get-Date).AddSeconds(3) }
+        if ($run.HasWindow -and $run.Proc.CloseMainWindow()) { $run.KillAt = (Get-Date).AddSeconds($(if ($run.Kind -eq 'scrcpyrec') { 10 } else { 3 })) }
         else { $run.Proc.Kill() }
     } catch { Write-AppLog 'Stop program' $_ }
 }
@@ -6960,7 +7127,7 @@ function Stop-ToolRun($run) {
 function Update-ToolRuns {
     foreach ($run in $script:ToolRuns.ToArray()) {
         if (-not $run.Proc.HasExited) {
-            if ($run.KillAt -and (Get-Date) -ge $run.KillAt) { $run.KillAt = $null; try { $run.Proc.Kill() } catch { Write-AppLog 'Stop program' $_ } }
+            if ($run.KillAt -and (Get-Date) -ge $run.KillAt) { $run.KillAt = $null; $run.Killed = $true; try { $run.Proc.Kill() } catch { Write-AppLog 'Stop program' $_ } }
             continue
         }
         [void]$script:ToolRuns.Remove($run)
@@ -6982,7 +7149,7 @@ function Stop-AllToolRuns {
     foreach ($run in $script:ToolRuns.ToArray()) {
         if ($run.Kind -eq 'mirror') { $run.Proc.Dispose(); continue }
         Stop-ToolRun $run
-        if ($run.KillAt) { [void]$run.Proc.WaitForExit(3000) }
+        if ($run.KillAt) { [void]$run.Proc.WaitForExit([Math]::Max(0, [int]($run.KillAt - (Get-Date)).TotalMilliseconds)) }
         Stop-ToolProcess $run.Proc
         if ($run.Kind -in 'convert', 'bugreport') { Remove-FileQuiet @($run.File) }
     }
@@ -7181,6 +7348,21 @@ function Test-SplitApkSet([string[]]$apkFiles) {
     return $false
 }
 
+function Expand-ZipEntry($entry, [string]$target) {
+    # Large packages take a while: the window keeps working and shows "Stop".
+    $from = $entry.Open()
+    $to = $null
+    try {
+        $to = [IO.File]::Open($target, 'CreateNew')
+        $copy = $from.CopyToAsync($to)
+        if (-not (Wait-UiOperation $copy 1800000 (T 'WaitUnpack'))) { throw (T 'OperationStopped') }
+        if ($copy.IsFaulted) { throw $copy.Exception.GetBaseException().Message }
+    } finally {
+        if ($to) { $to.Dispose() }
+        $from.Dispose()
+    }
+}
+
 function Expand-ApkContainer([string]$path) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $dir = Join-Path $env:TEMP ("adb_monitor_apks_" + [guid]::NewGuid().ToString("N"))
@@ -7200,7 +7382,7 @@ function Expand-ApkContainer([string]$path) {
             if ($e.FullName -ieq "toc.pb") { $hasToc = $true; continue }
             $isApk = ($e.Name -match '(?i)\.apk$')
             $obbPkg = $null
-            if ($e.FullName -match '(?i)(?:^|/)Android/obb/([A-Za-z0-9_.]+)/([^/]+\.obb)$') { $obbPkg = $matches[1] }
+            if ($e.FullName -match '(?i)(?:^|/)Android/obb/([A-Za-z0-9_.]+)/([A-Za-z0-9_.-]+\.obb)$') { $obbPkg = $matches[1] }
             if (-not $isApk -and -not $obbPkg) { continue }
             # Zip-slip safe: every entry is flattened to one file name inside our own temp folder
             $safe = ($e.FullName -replace '[\\/:*?"<>|]', '_')
@@ -7208,7 +7390,7 @@ function Expand-ApkContainer([string]$path) {
             if ($names.ContainsKey($safe) -or $total -gt 8GB -or $safe.Length -gt 180) { throw (T 'ArchiveLimit') }
             $names[$safe] = $true
             $dst = Join-Path $dir $safe
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dst, $false)
+            Expand-ZipEntry $e $dst
             if ($isApk) { $apks.Add($dst) } else { $obbs.Add(@{ Local = $dst; Pkg = $obbPkg; Name = $e.Name }) }
         }
         $complete = $true
@@ -7226,7 +7408,8 @@ function ConvertFrom-AaptBadging([string]$text) {
     foreach ($raw in ([string]$text -split "`r?`n")) {
         $ln = $raw.Trim()
         if ($ln -match "^package: name='([^']*)'") {
-            $info.Package = $matches[1]
+            # The name goes into a command for the phone, so it has to be a real package name.
+            $info.Package = if ($matches[1] -match '^[A-Za-z0-9_.]+$') { $matches[0] } else { '' }
             if ($ln -match "versionCode='([^']*)'") { $info.VersionCode = $matches[1] }
             if ($ln -match "versionName='([^']*)'") { $info.VersionName = $matches[1] }
         } elseif ($ln -match "^(?:minSdkVersion|sdkVersion):'([^']*)'") {
@@ -7659,7 +7842,6 @@ function Start-CrashWatcher([string]$serial) {
         $script:CrashSerial = $serial
         $script:CrashDecoder = [Text.Encoding]::UTF8.GetDecoder()
         $script:CrashStart = Get-Date
-        $script:CrashBuffer = ""
         $script:CrashProc = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" logcat -b crash -v threadtime -T 1" -RedirectStandardOutput $script:CrashOut -RedirectStandardError $script:CrashErr -WindowStyle Hidden -PassThru
         if ($script:CrashProc) { $null = $script:CrashProc.Handle }
     } catch {
@@ -8336,7 +8518,7 @@ function Start-ScrcpyOtg {
     if (Test-JobsRunning) { Show-BusyMessage; return }
     if (-not (Confirm-SafeAction (T "OtgConfirm") "scrcpy OTG")) { return }
     # OTG needs exclusive USB access: everything that talks to adb pauses until scrcpy closes
-    Stop-AsyncCalls '*' 'adb'
+    Stop-AdbReads
     Stop-DeviceTracker
     Stop-CrashWatcher
     [void](Invoke-AdbUtf8 "kill-server" 4000)
@@ -8384,6 +8566,8 @@ function Complete-ScrcpyRecording($run) {
     $problem = Get-ScrcpyFailure $run
     $size = if ([IO.File]::Exists($run.File)) { [IO.FileInfo]::new($run.File).Length } else { 0 }
     if ($size -gt 1024) {
+        # Ended by force: an MP4 file may miss its end and not play.
+        if ($run.Killed -and $run.File -like '*.mp4') { $problem = T 'RecCutShort' }
         $body = T "RecSavedBody" @((Split-Path $run.File -Leaf), (Format-FileSize $size))
         if ($problem) { Complete-Job (T "RecSavedTitle") "$body $problem" 'warn' $run.File } else { Complete-Job (T "RecSavedTitle") $body 'ok' $run.File }
         return
@@ -8517,8 +8701,8 @@ function Invoke-SmartPlug([bool]$on) {
 
 function Start-SmartPlugAsync([bool]$on, [scriptblock]$onDone, [hashtable]$ctx) {
     $call = New-ConfiguredPlugCall $on
-    if ($call.Error) { & $onDone @{ Success = $false; Error = $call.Error } $ctx; return }
-    if (-not (Start-HttpAsync 'plug' $call.Request 5000 $onDone $ctx)) { & $onDone @{ Success = $false; Error = (T 'PlugBusy') } $ctx }
+    if ($call.Error) { & $onDone @{ Success = $false; Error = $call.Error; NotSent = $true } $ctx; return }
+    if (-not (Start-HttpAsync 'plug' $call.Request 5000 $onDone $ctx)) { & $onDone @{ Success = $false; Error = (T 'PlugBusy'); NotSent = $true } $ctx }
 }
 
 $script:PlugTypes = @("None", "Shelly1", "Shelly2", "Tasmota", "HomeAssistant")
@@ -8610,17 +8794,21 @@ function Update-PlugFormFields($ui) {
     $ui.Error.Text = ''
 }
 
+function Test-PlugChange($ui) {
+    # A plug that is switched off now must be switched on before its address is replaced, or the user drops it.
+    if (-not @($script:Recovery.Values | Where-Object { $_.Kind -eq 'plug' }).Count) { return $true }
+    $v = Get-PlugFormValues $ui
+    if ($v.Type -eq $script:PlugType -and $v.Host -eq $script:PlugHost -and $v.Entity -ceq [string]$script:PlugEntity) { return $true }
+    return (Resolve-ChargeRecovery)
+}
+
 function Show-SmartPlugDialog {
-    if (@($script:Recovery.Values | Where-Object { $_.Kind -eq 'plug' }).Count) {
-        Show-Balloon 'ADB Monitor' (T 'RestorePending') ([Windows.Forms.ToolTipIcon]::Warning)
-        return
-    }
     $form = New-SmartPlugForm
     $ui = $form.Tag
     $ui.Type.Add_SelectedIndexChanged({ Update-PlugFormFields $ui })
     $testOff = New-AppButton (T "PlugTestOff") 'Secondary' { Start-PlugFormTest $ui $false }
     $testOn = New-AppButton (T "PlugTestOn") 'Secondary' { Start-PlugFormTest $ui $true }
-    $save = New-AppButton (T "BtnSave") 'Primary' { if (Test-PlugForm $ui) { $form.DialogResult = 'OK' } }
+    $save = New-AppButton (T "BtnSave") 'Primary' { if ((Test-PlugForm $ui) -and (Test-PlugChange $ui)) { $form.DialogResult = 'OK' } }
     $cancel = New-AppButton (T "BtnCancel")
     $cancel.DialogResult = 'Cancel'
     $form.Controls.Add((New-ButtonRow @($testOff, $testOn, $save, $cancel)))
@@ -8923,8 +9111,17 @@ function Complete-CancelledChain($task, $results) {
     $ctx = $task.Ctx
     if ($task.Kind -eq 'recpull') { Remove-FileQuiet @($ctx.Local) }
     if ($task.Kind -eq 'apkpull') { Remove-ApkExport $ctx }
-    if ($task.Kind -eq 'push' -and $results.Count) { Remove-PartialPush $ctx ($results.Count - 1) }
-    $body = if ($task.Kind -eq 'recpull') { T 'RecPullKept' @((T 'OperationStopped'), $ctx.Remote) } else { Get-ChainDetail $task }
+    if ($task.Kind -eq 'push') {
+        $done = @($results | Where-Object { Test-AdbTransferOk $_ }).Count
+        if ($done) { Request-MediaScan $ctx $results }
+        # Only the file that was being copied; one that is complete stays.
+        if ($results.Count -and -not (Test-AdbTransferOk $results[-1])) { Remove-PartialPush $ctx ($results.Count - 1) }
+    }
+    $body = switch ($task.Kind) {
+        'recpull' { T 'RecPullKept' @((T 'OperationStopped'), $ctx.Remote) }
+        'push'    { T 'PushDoneBody' @($done, $task.ArgList.Count) }
+        default   { Get-ChainDetail $task }
+    }
     Complete-Job (T 'JobStopped' @((Get-JobName $task.Kind))) $body 'stopped'
 }
 
@@ -9172,12 +9369,7 @@ function Close-AppCleanly {
     $script:ExitRequested = $true
     foreach ($t in $timer, $script:BgTimer, $script:AsyncTimer) { if ($t) { $t.Stop() } }
     Stop-AsyncCalls '*'
-    foreach ($serial in @($script:Recovery.Keys)) {
-        if (-not (Resume-TrackedCharging $serial)) {
-            Write-AppLog 'Charging recovery pending'
-            Show-AppMessage "[$serial] $(T 'RestorePending')" 'ADB Monitor' 'Warning'
-        }
-    }
+    Restore-ChargingAtExit
     $steps = @(
         { Stop-DeviceTracker }, { Stop-CrashWatcher }, { Stop-AllToolRuns }, { Stop-Gnirehtet $false },
         { Stop-ToolProcess $script:OtgProcess; $script:OtgProcess = $null }, { Close-AppWindows },
@@ -9226,6 +9418,7 @@ function Request-StatusRefresh([bool]$force = $false) {
     # Reads the device list now instead of at the next tick. force = the user asked and expects an answer.
     if ($force) {
         $script:StatusForce = $true
+        if ($script:AdbProblem -eq 'gave_up') { $script:AdbProblem = 'hung'; Set-TrayState 'problem' (T 'AdbHungTray') }
         $script:AdbRestarts = 0
         $script:AdbNextRestart = [DateTime]::MinValue
         $script:LastBatteryCheck = [DateTime]::MinValue
@@ -9236,7 +9429,7 @@ function Request-StatusRefresh([bool]$force = $false) {
 
 function Test-MonitorPaused {
     # scrcpy OTG owns the USB port exclusively, so nothing may talk to adb until it ends.
-    return ($script:ExitRequested -or $script:SelfUpdateRunning -or ($script:OtgProcess -and -not $script:OtgProcess.HasExited))
+    return ($script:ExitRequested -or $script:SessionEnding -or $script:SelfUpdateRunning -or ($script:OtgProcess -and -not $script:OtgProcess.HasExited))
 }
 
 function Invoke-DeviceProbe {
@@ -9333,7 +9526,7 @@ function Request-AdbRestart([string]$reason) {
 }
 
 function Start-AdbRestartAsync {
-    Stop-AsyncCalls '*' 'adb'
+    Stop-AdbReads
     Stop-DeviceTracker
     Stop-CrashWatcher
     $script:TrackerLastStart = [DateTime]::MinValue
@@ -9346,7 +9539,7 @@ function Restart-AdbServer {
     # The user's own command: refuses while a transfer, recording or report is running.
     if (Test-JobsRunning) { Show-BusyMessage; return }
     Set-TrayState 'waiting' (T "AdbRestartTray")
-    Stop-AsyncCalls '*' 'adb'
+    Stop-AdbReads
     Stop-DeviceTracker
     Stop-CrashWatcher
     $script:TrackerLastStart = [DateTime]::MinValue
@@ -9371,13 +9564,30 @@ function Select-MonitorDevice([object[]]$devices) {
     if ($script:PreferredSerial) {
         return ($devices | Where-Object { $_.Serial -ceq $script:PreferredSerial } | Select-Object -First 1)
     }
+    $current = $devices | Where-Object { $_.Serial -ceq $script:ActiveSerial } | Select-Object -First 1
+    if ($current -and -not $script:ReselectPhone) {
+        # A phone plugged in later never takes over by itself: work on the first one would stop.
+        # Only the same phone on a cable replaces its own Wi-Fi entry, and not during a job.
+        if ($current.Type -eq 'USB') { return $current }
+        $cable = $devices | Where-Object { $_.Type -eq 'USB' -and (Test-SamePhone $_ $current) } | Select-Object -First 1
+        if ($cable -and -not (Test-JobsRunning)) { return $cable }
+        return $current
+    }
+    $script:ReselectPhone = $false
     $usb = $devices | Where-Object { $_.Type -eq "USB" } | Select-Object -First 1
     if ($usb) { return $usb }
     return ($devices | Select-Object -First 1)
 }
 
+function Test-SamePhone($cable, $wifi) {
+    # An mDNS entry contains the serial number; for a plain address only the model can be compared.
+    $key = Get-PhoneKey $wifi.Serial
+    if ($wifi.Serial -like 'adb-*') { return ($key -ceq $cable.Serial) }
+    return ($cable.Model -eq $wifi.Model)
+}
+
 function Clear-ActiveDevice {
-    if ($script:ActiveSerial) { $script:Generation++ }
+    if ($script:ActiveSerial) { $script:Generation++; Request-RecoveryNotice }
     $script:ActiveSerial = $null
     $script:ActiveModel = T "DefaultPhone"
     $script:UsbSerial = $null
@@ -9396,6 +9606,7 @@ function Reset-BatteryState {
     $script:BatteryIsCharging = $false
     $script:LastBatteryCheck = [DateTime]::MinValue
     $script:ChargeLimitNotified = $false
+    $script:ChargeCutTime = $null
 }
 
 function Set-ActiveDevice($device) {
@@ -9414,6 +9625,8 @@ function Set-ActiveDevice($device) {
     $script:CapsAttempts = 0
     $script:LastState = if ($newSerial) { 'retry' } else { 'lost' }
     Update-BridgeStatusText $null
+    Update-RecoverySerial $newSerial $script:ActiveModel
+    Request-RecoveryNotice
     if ($newSerial -and $script:Recovery[$newSerial]) {
         Show-Balloon 'ADB Monitor' (T 'RestorePending') ([Windows.Forms.ToolTipIcon]::Warning)
     }
@@ -9480,6 +9693,7 @@ function Show-StateChange([string]$state, $list, [bool]$force) {
     $changed = ($state -ne $previous)
     $script:LastState = $state
     if ($state -eq 'device') {
+        $script:OfflineReads = 0
         Show-DeviceStatusText
         if ($changed -or $force) {
             $script:ConnectNotice = $true
@@ -9487,7 +9701,9 @@ function Show-StateChange([string]$state, $list, [bool]$force) {
         }
         return
     }
-    if ($state -eq 'offline') { Repair-OfflineDevice $list }
+    # A phone that is only changing its connection is "offline" for a moment: act at the second reading.
+    $script:OfflineReads = if ($state -eq 'offline') { $script:OfflineReads + 1 } else { 0 }
+    if ($script:OfflineReads -ge 2) { Repair-OfflineDevice $list }
     if (-not $changed -and -not $force) { return }
     $view = Get-StateView $state $list
     Set-TrayState $view.Icon $view.Text
@@ -9578,6 +9794,7 @@ function Show-StartNotices {
     # At most one window: first what went wrong with the settings, then one question about updates.
     if ($script:ConfigDamaged) { Show-Balloon 'ADB Monitor' (T 'ConfigDamagedBody' @("$($script:MonitorConfigFile).damaged")) ([System.Windows.Forms.ToolTipIcon]::Warning) }
     if ($script:FirstRun) { Save-MonitorConfig; Show-Panel }
+    Request-RecoveryNotice
     if ($script:UpdateCheckMode -ne 'ask' -or $script:DialogDepth -gt 0) { return }
     $choice = Show-ChoiceDialog (T 'ConsentTitle') (T 'ConsentBody') @(@{ Id = 'weekly'; Text = (T 'ConsentYes'); Kind = 'Primary' }, @{ Id = 'off'; Text = (T 'ConsentNo') }) ''
     # Closed with the X: no answer, so it is asked again at the next start.
@@ -9588,7 +9805,7 @@ function Resume-AfterSleep {
     # Everything measured before the sleep is old: read it again, without counting old failures.
     $script:ProbeFailures = 0
     $script:LastBatteryCheck = [DateTime]::MinValue
-    Stop-AsyncCalls '*' 'adb'
+    Stop-AdbReads
     Stop-DeviceTracker
     $script:TrackerLastStart = [DateTime]::MinValue
     [void](Start-DelayedCall 'resume' 2000 { Request-StatusRefresh $false })
@@ -9596,8 +9813,15 @@ function Resume-AfterSleep {
 
 function Close-ForSessionEnd {
     # Windows gives a program about 5 seconds: give charging back first (3 s at most), without any window.
-    if ($script:ExitRequested) { return }
-    $script:ExitRequested = $true
+    if ($script:ExitRequested -or $script:SessionEnding) { return }
+    # Another program may still stop the shutdown and Windows does not tell. If this program is alive a minute later, it goes on.
+    $script:SessionEnding = $true
+    [void](Start-DelayedCall 'session-end' 60000 {
+        $script:SessionEnding = $false
+        Write-AppLog 'Windows did not close the program: monitoring goes on'
+        $script:TrackerLastStart = [DateTime]::MinValue
+        Request-StatusRefresh $false
+    })
     $watch = [Diagnostics.Stopwatch]::StartNew()
     foreach ($serial in @($script:Recovery.Keys)) {
         $left = 3000 - $watch.ElapsedMilliseconds

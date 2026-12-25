@@ -101,9 +101,19 @@ try {
     Start-Sleep -Seconds 4
     Stop-LabProcesses $program
 
-    Write-Host '4. Removal'
+    Write-Host '4. The uninstaller of the unpacked download means the installed program'
+    Start-Bat (Join-Path $package 'Uninstall_ADB_Monitor.bat')
+    $question = Wait-Until { Find-TestWindow $text.Uninstall $true } 40 'the question about removal'
+    $asked = Get-DialogText $question
+    Assert-That ($asked.Contains($program) -and -not $asked.Contains($package)) 'it names the folder of the installed program'
+    [TestWindows]::Answer($question, 7)
+    [void](Wait-Until { -not [TestWindows]::Visible($question) } 10 'the answer "No"')
+    Assert-That (Test-Path -LiteralPath (Join-Path $program 'adb_monitor.ps1')) 'after "No" nothing is removed'
+
+    Write-Host '5. Removal'
+    [IO.File]::WriteAllText((Join-Path $settings 'charging-recovery.json'), '[{"Serial":"LAB0001","Kind":"root"}]')
     Start-Bat (Join-Path $program 'Uninstall_ADB_Monitor.bat')
-    foreach ($step in 'the question about removal', 'the question about settings') {
+    foreach ($step in 'the question about removal', 'the question about settings', 'the question about paused charging') {
         $question = Wait-Until { Find-TestWindow $text.Uninstall $true } 40 $step
         [TestWindows]::Answer($question, 6)
         [void](Wait-Until { -not [TestWindows]::Visible($question) } 10 "the answer to: $step")

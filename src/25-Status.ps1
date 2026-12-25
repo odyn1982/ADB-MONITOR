@@ -3,6 +3,7 @@ function Request-StatusRefresh([bool]$force = $false) {
     # Reads the device list now instead of at the next tick. force = the user asked and expects an answer.
     if ($force) {
         $script:StatusForce = $true
+        if ($script:AdbProblem -eq 'gave_up') { $script:AdbProblem = 'hung'; Set-TrayState 'problem' (T 'AdbHungTray') }
         $script:AdbRestarts = 0
         $script:AdbNextRestart = [DateTime]::MinValue
         $script:LastBatteryCheck = [DateTime]::MinValue
@@ -13,7 +14,7 @@ function Request-StatusRefresh([bool]$force = $false) {
 
 function Test-MonitorPaused {
     # scrcpy OTG owns the USB port exclusively, so nothing may talk to adb until it ends.
-    return ($script:ExitRequested -or $script:SelfUpdateRunning -or ($script:OtgProcess -and -not $script:OtgProcess.HasExited))
+    return ($script:ExitRequested -or $script:SessionEnding -or $script:SelfUpdateRunning -or ($script:OtgProcess -and -not $script:OtgProcess.HasExited))
 }
 
 function Invoke-DeviceProbe {
@@ -110,7 +111,7 @@ function Request-AdbRestart([string]$reason) {
 }
 
 function Start-AdbRestartAsync {
-    Stop-AsyncCalls '*' 'adb'
+    Stop-AdbReads
     Stop-DeviceTracker
     Stop-CrashWatcher
     $script:TrackerLastStart = [DateTime]::MinValue
@@ -123,7 +124,7 @@ function Restart-AdbServer {
     # The user's own command: refuses while a transfer, recording or report is running.
     if (Test-JobsRunning) { Show-BusyMessage; return }
     Set-TrayState 'waiting' (T "AdbRestartTray")
-    Stop-AsyncCalls '*' 'adb'
+    Stop-AdbReads
     Stop-DeviceTracker
     Stop-CrashWatcher
     $script:TrackerLastStart = [DateTime]::MinValue
@@ -148,13 +149,30 @@ function Select-MonitorDevice([object[]]$devices) {
     if ($script:PreferredSerial) {
         return ($devices | Where-Object { $_.Serial -ceq $script:PreferredSerial } | Select-Object -First 1)
     }
+    $current = $devices | Where-Object { $_.Serial -ceq $script:ActiveSerial } | Select-Object -First 1
+    if ($current -and -not $script:ReselectPhone) {
+        # A phone plugged in later never takes over by itself: work on the first one would stop.
+        # Only the same phone on a cable replaces its own Wi-Fi entry, and not during a job.
+        if ($current.Type -eq 'USB') { return $current }
+        $cable = $devices | Where-Object { $_.Type -eq 'USB' -and (Test-SamePhone $_ $current) } | Select-Object -First 1
+        if ($cable -and -not (Test-JobsRunning)) { return $cable }
+        return $current
+    }
+    $script:ReselectPhone = $false
     $usb = $devices | Where-Object { $_.Type -eq "USB" } | Select-Object -First 1
     if ($usb) { return $usb }
     return ($devices | Select-Object -First 1)
 }
 
+function Test-SamePhone($cable, $wifi) {
+    # An mDNS entry contains the serial number; for a plain address only the model can be compared.
+    $key = Get-PhoneKey $wifi.Serial
+    if ($wifi.Serial -like 'adb-*') { return ($key -ceq $cable.Serial) }
+    return ($cable.Model -eq $wifi.Model)
+}
+
 function Clear-ActiveDevice {
-    if ($script:ActiveSerial) { $script:Generation++ }
+    if ($script:ActiveSerial) { $script:Generation++; Request-RecoveryNotice }
     $script:ActiveSerial = $null
     $script:ActiveModel = T "DefaultPhone"
     $script:UsbSerial = $null
@@ -173,6 +191,7 @@ function Reset-BatteryState {
     $script:BatteryIsCharging = $false
     $script:LastBatteryCheck = [DateTime]::MinValue
     $script:ChargeLimitNotified = $false
+    $script:ChargeCutTime = $null
 }
 
 function Set-ActiveDevice($device) {
@@ -191,6 +210,8 @@ function Set-ActiveDevice($device) {
     $script:CapsAttempts = 0
     $script:LastState = if ($newSerial) { 'retry' } else { 'lost' }
     Update-BridgeStatusText $null
+    Update-RecoverySerial $newSerial $script:ActiveModel
+    Request-RecoveryNotice
     if ($newSerial -and $script:Recovery[$newSerial]) {
         Show-Balloon 'ADB Monitor' (T 'RestorePending') ([Windows.Forms.ToolTipIcon]::Warning)
     }
@@ -257,6 +278,7 @@ function Show-StateChange([string]$state, $list, [bool]$force) {
     $changed = ($state -ne $previous)
     $script:LastState = $state
     if ($state -eq 'device') {
+        $script:OfflineReads = 0
         Show-DeviceStatusText
         if ($changed -or $force) {
             $script:ConnectNotice = $true
@@ -264,7 +286,9 @@ function Show-StateChange([string]$state, $list, [bool]$force) {
         }
         return
     }
-    if ($state -eq 'offline') { Repair-OfflineDevice $list }
+    # A phone that is only changing its connection is "offline" for a moment: act at the second reading.
+    $script:OfflineReads = if ($state -eq 'offline') { $script:OfflineReads + 1 } else { 0 }
+    if ($script:OfflineReads -ge 2) { Repair-OfflineDevice $list }
     if (-not $changed -and -not $force) { return }
     $view = Get-StateView $state $list
     Set-TrayState $view.Icon $view.Text

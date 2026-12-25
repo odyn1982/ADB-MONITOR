@@ -52,7 +52,7 @@ function Stop-ToolProcess($p) {
 function Start-ToolRun([string]$kind, [string]$exe, [string]$arguments, [hashtable]$info) {
     $run = @{
         Id = [guid]::NewGuid().ToString('N'); Kind = $kind; Name = ''; File = ''; Source = ''; Serial = ''
-        HasWindow = $false; Started = Get-Date; Cancelled = $false; KillAt = $null; ExitCode = $null; ErrText = ''
+        HasWindow = $false; Started = Get-Date; Cancelled = $false; Killed = $false; KillAt = $null; ExitCode = $null; ErrText = ''
     }
     foreach ($k in $info.Keys) { $run[$k] = $info[$k] }
     $run.Proc = [System.Diagnostics.Process]::Start((New-ToolStartInfo $exe $arguments))
@@ -74,10 +74,10 @@ function Get-LastLine([string]$text) {
 }
 
 function Stop-ToolRun($run) {
-    # A window is asked to close first, so an MP4 file gets its ending; after 3 s the program is ended.
+    # A window is asked to close first, so an MP4 file gets its ending; after a few seconds the program is ended.
     $run.Cancelled = $true
     try {
-        if ($run.HasWindow -and $run.Proc.CloseMainWindow()) { $run.KillAt = (Get-Date).AddSeconds(3) }
+        if ($run.HasWindow -and $run.Proc.CloseMainWindow()) { $run.KillAt = (Get-Date).AddSeconds($(if ($run.Kind -eq 'scrcpyrec') { 10 } else { 3 })) }
         else { $run.Proc.Kill() }
     } catch { Write-AppLog 'Stop program' $_ }
 }
@@ -85,7 +85,7 @@ function Stop-ToolRun($run) {
 function Update-ToolRuns {
     foreach ($run in $script:ToolRuns.ToArray()) {
         if (-not $run.Proc.HasExited) {
-            if ($run.KillAt -and (Get-Date) -ge $run.KillAt) { $run.KillAt = $null; try { $run.Proc.Kill() } catch { Write-AppLog 'Stop program' $_ } }
+            if ($run.KillAt -and (Get-Date) -ge $run.KillAt) { $run.KillAt = $null; $run.Killed = $true; try { $run.Proc.Kill() } catch { Write-AppLog 'Stop program' $_ } }
             continue
         }
         [void]$script:ToolRuns.Remove($run)
@@ -107,7 +107,7 @@ function Stop-AllToolRuns {
     foreach ($run in $script:ToolRuns.ToArray()) {
         if ($run.Kind -eq 'mirror') { $run.Proc.Dispose(); continue }
         Stop-ToolRun $run
-        if ($run.KillAt) { [void]$run.Proc.WaitForExit(3000) }
+        if ($run.KillAt) { [void]$run.Proc.WaitForExit([Math]::Max(0, [int]($run.KillAt - (Get-Date)).TotalMilliseconds)) }
         Stop-ToolProcess $run.Proc
         if ($run.Kind -in 'convert', 'bugreport') { Remove-FileQuiet @($run.File) }
     }

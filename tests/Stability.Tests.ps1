@@ -87,12 +87,12 @@ Describe 'ADB problems (TECH-004)' {
         $script:Calls.Count | Should -Be 0
     }
     It 'a Wi-Fi phone that left is removed alone; the server shared with other programs keeps running' {
-        Update-AdbStatus $false "List of devices attached`n192.168.1.20:5555 offline model:Lab"
+        1..2 | ForEach-Object { Update-AdbStatus $false "List of devices attached`n192.168.1.20:5555 offline model:Lab" }
         (Get-CallKeys) | Should -Contain 'disconnect:192.168.1.20:5555'
         @($script:Calls | Where-Object { $_.Args -match 'kill-server' }).Count | Should -Be 0
     }
     It 'a USB phone that is offline gets a restart of the server' {
-        Update-AdbStatus $false "List of devices attached`nLAB0001 offline"
+        1..2 | ForEach-Object { Update-AdbStatus $false "List of devices attached`nLAB0001 offline" }
         (Get-CallKeys) | Should -Contain 'restart'
     }
 }
@@ -360,7 +360,7 @@ Describe 'Sleep and end of the Windows session (TECH-009)' {
         $script:quiet | Should -Be @('LAB0001')
         $script:quietMs | Should -BeLessOrEqual 3000
         $script:Recovery.Count | Should -Be 0
-        $script:ExitRequested | Should -BeTrue
+        Test-MonitorPaused | Should -BeTrue
         Read-ChargeRecovery
         $script:Recovery.Count | Should -Be 0
     }

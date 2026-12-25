@@ -17,8 +17,8 @@ BeforeAll {
         return ($parts -join "`n")
     }
     $script:Lang = 'EN'
-    . ([scriptblock]::Create((Get-BatPart 'Install_ADB_Monitor.bat' @('L', 'Assert-ToolsIdle', 'Stop-OwnAdb', 'Get-SettingsDir', 'Save-InstallerSettings', 'Get-InitialShortcuts', 'Save-ToolPathFile'))))
-    . ([scriptblock]::Create((Get-BatPart 'Uninstall_ADB_Monitor.bat' @('Remove-OwnFiles', 'Remove-EmptyFolder', 'Remove-Shortcuts'))))
+    . ([scriptblock]::Create((Get-BatPart 'Install_ADB_Monitor.bat' @('L', 'Assert-ToolsIdle', 'Stop-OwnAdb', 'Get-SettingsDir', 'Save-InstallerSettings', 'Get-InitialShortcuts', 'Save-ToolPathFile', 'Get-SavedToolPath'))))
+    . ([scriptblock]::Create((Get-BatPart 'Uninstall_ADB_Monitor.bat' @('Remove-OwnFiles', 'Remove-EmptyFolder', 'Remove-Shortcuts', 'Select-UninstallDir'))))
     function New-LabFolder { (New-Item -ItemType Directory -Path (Join-Path ([string]$TestDrive) ([guid]::NewGuid().ToString('N')))).FullName }
     function Set-LabFile([string]$path, [string]$text = 'x') { [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path)); [IO.File]::WriteAllText($path, $text) }
 }
@@ -42,6 +42,27 @@ Describe 'Settings folder and update from 2.8.0 (TECH-016)' {
         ($lines -match '^ConfigVersion|^FirstRun') | Should -BeNullOrEmpty
         Get-Content (Join-Path $settings 'scrcpy_path.txt') | Should -Be 'tools\scrcpy\scrcpy.exe'
         [IO.File]::Exists((Join-Path $program 'adb_monitor_config.txt')) | Should -BeTrue
+    }
+    It 'the note about a cut-off is moved: a copy left behind would block the uninstaller for ever' {
+        $program = New-LabFolder
+        $settings = New-LabFolder
+        Set-LabFile (Join-Path $program 'charging-recovery.json') '[{"Serial":"A","Kind":"root"}]'
+        Save-InstallerSettings $program $settings 'PL'
+        [IO.File]::Exists((Join-Path $settings 'charging-recovery.json')) | Should -BeTrue
+        [IO.File]::Exists((Join-Path $program 'charging-recovery.json')) | Should -BeFalse
+    }
+    It 'an update keeps the tools chosen by the user' {
+        $program = New-LabFolder
+        $settings = New-LabFolder
+        $own = Join-Path (New-LabFolder) 'my-adb.exe'
+        foreach ($f in $own, (Join-Path $program 'tools\scrcpy\scrcpy.exe')) { Set-LabFile $f }
+        Set-LabFile (Join-Path $settings 'adb_path.txt') $own
+        Set-LabFile (Join-Path $program 'scrcpy_path.txt') 'tools\scrcpy\scrcpy.exe'
+        Set-LabFile (Join-Path $settings 'ffmpeg_path.txt') 'C:\gone\ffmpeg.exe'
+        Get-SavedToolPath $program $settings 'adb_path.txt' | Should -Be $own
+        Get-SavedToolPath $program $settings 'scrcpy_path.txt' | Should -Be (Join-Path $program 'tools\scrcpy\scrcpy.exe')
+        Get-SavedToolPath $program $settings 'ffmpeg_path.txt' | Should -BeNullOrEmpty
+        Get-SavedToolPath $program $settings 'aapt2_path.txt' | Should -BeNullOrEmpty
     }
     It 'newer settings in the profile win over old ones left in the program folder' {
         $program = New-LabFolder
@@ -115,6 +136,33 @@ Describe 'Shortcuts (UX-010, TECH-014)' {
         $names = @([regex]::Matches($state, 'Join-Path \$dir ' + $quoted) + [regex]::Matches($source, 'Join-Path \$script:AppDataDir ' + $quoted) | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
         $names.Count | Should -BeGreaterThan 8
         foreach ($name in $names) { $text.Contains("""$name""") | Should -BeTrue -Because $name }
+    }
+}
+
+Describe 'What the uninstaller works on' {
+    BeforeEach {
+        $installed = New-LabFolder
+        $other = New-LabFolder
+        foreach ($d in $installed, $other) { Set-LabFile (Join-Path $d 'adb_monitor.ps1') }
+    }
+    It 'started from the unpacked download it takes the installed copy' {
+        Set-LabFile (Join-Path $other 'Install_ADB_Monitor.bat')
+        $pick = Select-UninstallDir $other $installed 'C:\nowhere'
+        $pick.Dir | Should -Be $installed
+        $pick.IsInstalled | Should -BeTrue
+    }
+    It 'in a portable copy it leaves the shortcuts and settings of the installed copy alone' {
+        Set-LabFile (Join-Path $other 'Start_ADB_Monitor.bat')
+        $pick = Select-UninstallDir $other $installed 'C:\nowhere'
+        $pick.Dir | Should -Be $other
+        $pick.IsInstalled | Should -BeFalse
+    }
+    It 'in the installed copy, or without any entry in Windows, everything is removed' {
+        (Select-UninstallDir $installed "$installed\" 'C:\nowhere').IsInstalled | Should -BeTrue
+        $pick = Select-UninstallDir $installed '' 'C:\nowhere'
+        $pick.Dir | Should -Be $installed
+        $pick.IsInstalled | Should -BeTrue
+        (Select-UninstallDir (New-LabFolder) '' $installed).Dir | Should -Be $installed
     }
 }
 

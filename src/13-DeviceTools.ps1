@@ -1,7 +1,7 @@
 ﻿# --- Screenshot, APK selection, video conversion, phone information, APK export ---
 function Save-PhoneScreen([string]$serial, [string]$file) {
     # Binary copy straight to a file. Bounded: a phone that hangs must not block the program.
-    $psi = New-AdbStartInfo "-s `"$serial`" exec-out screencap -p"
+    $psi = New-AdbStartInfo "-s `"$serial`" exec-out `"screencap -p 2>/dev/null`""
     $psi.StandardOutputEncoding = $null
     $psi.RedirectStandardError = $false
     $psi.StandardErrorEncoding = $null
@@ -16,6 +16,13 @@ function Save-PhoneScreen([string]$serial, [string]$file) {
         if ($fs) { $fs.Dispose() }
         $p.Dispose()
     }
+}
+
+function Test-PngFile([string]$file) {
+    # Some phones answer with a text instead of a picture.
+    $head = New-Object byte[] 8
+    $fs = [IO.File]::OpenRead($file)
+    try { return ($fs.Length -gt 100 -and $fs.Read($head, 0, 8) -eq 8 -and [BitConverter]::ToString($head) -eq '89-50-4E-47-0D-0A-1A-0A') } finally { $fs.Dispose() }
 }
 
 function Copy-ImageToClipboard([string]$file) {
@@ -37,7 +44,7 @@ function Take-Screenshot {
     if (-not $serial) { return }
     $file = Join-Path (Get-ResultsDirectory) ("Screenshot_" + (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss_fff") + ".png")
     try {
-        if (-not (Save-PhoneScreen $serial $file) -or [IO.FileInfo]::new($file).Length -le 100) {
+        if (-not (Save-PhoneScreen $serial $file) -or -not (Test-PngFile $file)) {
             Remove-FileQuiet @($file)
             Complete-Job (T "ShotErrTitle") $(if ($script:UiCancelled) { T 'OperationStopped' } else { T "ShotErrEmpty" }) 'error'
             return

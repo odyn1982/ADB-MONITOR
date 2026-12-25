@@ -129,7 +129,10 @@ function Push-FilesToPhone([string[]]$preselected = @()) {
     $argList = @()
     $leafs = @()
     foreach ($f in $files) {
-        $leaf = Split-Path ($f.TrimEnd('\')) -Leaf
+        $name = Split-Path ($f.TrimEnd('\')) -Leaf
+        $leaf = $name
+        # Two files with the same name from different folders: the second one gets a number.
+        for ($n = 2; $leafs -contains $leaf; $n++) { $leaf = "$([IO.Path]::GetFileNameWithoutExtension($name)) ($n)$([IO.Path]::GetExtension($name))" }
         $leafs += $leaf
         $argList += "-s `"$serial`" push `"$($f.TrimEnd('\'))`" `"/sdcard/Download/$leaf`""
     }
@@ -195,7 +198,7 @@ function Stop-ScreenRecord([bool]$autoStopped = $false) {
     $key = "rec:$($ctx.Remote)"
     if (-not (Start-AdbAsync $key $ctx.Command 4000 {
         param($reply, $ctx)
-        Start-DelayedCall "$($ctx.Remote):pull" 1500 { param($reply, $ctx) Start-RecordingPull $ctx } $ctx
+        Start-DelayedCall "rec:$($ctx.Remote):pull" 1500 { param($reply, $ctx) Start-RecordingPull $ctx } $ctx
     } $ctx)) { Start-RecordingPull $ctx }
 }
 

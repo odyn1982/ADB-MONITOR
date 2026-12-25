@@ -37,7 +37,7 @@ $script:AppCommands = @{
     bathealth    = @{ Key = 'MenuBatHealth'; Run = { Show-BatteryHealthDialog } }
     popup        = @{ Key = 'MenuBatPopup'; Check = { $script:ChargeLimitPopup }; Run = { Switch-ChargePopup } }
     plug         = @{ Key = 'MenuPlug'; Run = { Show-SmartPlugDialog } }
-    resume       = @{ Key = 'MenuBatResume'; On = { $script:ActiveSerial -and $script:Recovery.ContainsKey($script:ActiveSerial) }; Run = { Resume-ChargingByUser } }
+    resume       = @{ Key = 'MenuBatResume'; On = { $script:Recovery.Count -gt 0 -or $script:RecoveryBlocked }; Run = { Resume-ChargingByUser } }
     cutoff       = @{ Key = 'MenuBatCutoff'; Adv = $true; Cap = 'HasRoot'; Tag = 'CapTagNoRoot'; Check = { $script:AutoChargeCutoff }; Run = { Switch-RootCutoff } }
     hook         = @{ Key = 'MenuBatHook'; Adv = $true; Run = { Edit-ChargeHook } }
 
@@ -168,6 +168,7 @@ function Show-OpenWindow {
 function Select-PhoneByUser([string]$serial, [string]$label) {
     # Empty serial = choose automatically (USB before Wi-Fi).
     $script:PreferredSerial = $serial
+    $script:ReselectPhone = $true
     $script:LastBatteryCheck = [DateTime]::MinValue
     $script:LastState = "retry"
     Request-StatusRefresh $false
@@ -177,14 +178,7 @@ function Select-PhoneByUser([string]$serial, [string]$label) {
 
 function Set-ChargeLimit([int]$value, [bool]$notifyUser = $true) {
     # Turning the limit off first gives charging back to every phone it was taken from.
-    if ($value -eq 0) {
-        foreach ($serial in @($script:Recovery.Keys)) {
-            if (-not (Resume-TrackedCharging $serial)) {
-                Show-Balloon 'ADB Monitor' (T 'RestorePending') ([Windows.Forms.ToolTipIcon]::Warning)
-                return $false
-            }
-        }
-    }
+    if ($value -eq 0 -and -not (Resolve-ChargeRecovery)) { return $false }
     $script:ChargeLimit = $value
     $script:ChargeLimitNotified = $false
     Save-MonitorConfig
@@ -216,9 +210,8 @@ function Edit-ChargeHook {
 }
 
 function Resume-ChargingByUser {
-    if (-not (Get-RequiredSerial (T "BatPrefix"))) { return }
-    if (Resume-TrackedCharging $script:ActiveSerial) { Show-Balloon (T "ResumeDoneTitle") (T "ResumeDoneBody") ([System.Windows.Forms.ToolTipIcon]::Info) }
-    else { Show-Balloon (T "BatPrefix") (T "RestorePending") ([System.Windows.Forms.ToolTipIcon]::Warning) }
+    # Works without the phone too: a smart plug can always be switched on.
+    [void](Resolve-ChargeRecovery)
 }
 
 function Show-BatteryNow {
