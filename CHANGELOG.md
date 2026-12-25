@@ -2,6 +2,47 @@
 
 Wszystkie istotne zmiany w projekcie. Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
+## [3.0.0] — 2026-12-25
+
+Wydanie po [audycie wersji 2.8.0](docs/AUDIT_2.8.0_PL.md). Każde ustalenie i jego poprawkę opisuje
+[raport zmian](docs/AUDIT_FIXES_3.0.0.md).
+
+### Dodano
+
+- Panel pod lewym przyciskiem ikony: stan telefonu, bateria, cztery najczęstsze czynności, pole
+  na pliki i ostatnie zadanie. Bez telefonu pokazuje trzy kroki podłączenia.
+- Okno Ustawienia z pięcioma stronami oraz okna Diagnostyka i Wi-Fi.
+- Pytanie o zgodę na cotygodniowe sprawdzanie aktualizacji i okno „Co nowego” przed aktualizacją.
+- Oznaczenie zgodności, zmiany wersji i wrażliwych uprawnień przed instalacją APK.
+- Kolumny z ryzykiem i stanem w menedżerze aplikacji oraz nazwa aplikacji (z aapt2).
+- `README.md` z krótkim startem.
+
+### Zmieniono
+
+- Menu ikony ma siedem pozycji. Pełne menu z 2.8.0 zostaje jako „Klasyczne menu”, a rzadkie
+  i ryzykowne polecenia włącza „Pokaż funkcje zaawansowane”.
+- Limit ładowania jest wyłączony w nowych instalacjach. Aktualizacja zachowuje dotychczasowy.
+- Instalator pokazuje narzędzia dodatkowe dopiero po rozwinięciu, pamięta wybrane skróty
+  i proponuje zatrzymanie ADB uruchomionego z folderu programu.
+- Ustawienia są w `%LOCALAPPDATA%\ADB Monitor`. Program kopiuje tam ustawienia z 2.x.
+  Wersja przenośna trzyma je obok programu.
+- `ADB_Monitor.exe` działa przy domyślnych zasadach Windows i mówi, dlaczego program się nie uruchomił.
+
+### Poprawiono
+
+- Okna nie zamierają, gdy telefon, sieć lub ADB nie odpowiada.
+- Pojedynczy błąd ADB nie restartuje serwera i nie zmienia stanu telefonu. Komunikat podaje przyczynę.
+- Zamknięcie w trakcie zadania pyta, czy poczekać, czy przerwać.
+- Aktualizacja po przerwaniu wraca do działającej wersji, a pobrany plik jest sprawdzany przed użyciem.
+- Menedżer aplikacji nie myli pakietów i nie ukrywa niepełnej listy z telefonu.
+- Skróty z Menu Start znikają przy odinstalowaniu.
+- Wydania nie są już usuwane przez cotygodniowe porządki.
+
+### Projekt
+
+- Źródła są podzielone na pliki w `src/`. Testy uruchamiają prawdziwy program z atrapą `adb.exe`,
+  otwierają wszystkie okna w obu językach oraz instalują, aktualizują i usuwają program.
+
 ## [2.8.0] — 2026-12-16
 
 ### Dodano

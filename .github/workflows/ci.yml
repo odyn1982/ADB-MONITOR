@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  lint:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -19,22 +19,25 @@ jobs:
         shell: powershell
         run: .\build\Merge-Source.ps1 -Check
 
-      - name: Install Pester and PSScriptAnalyzer (fixed versions)
-        shell: powershell
-        run: |
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
-          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force -Scope CurrentUser
-
       - name: PSScriptAnalyzer (errors and warnings, .bat files included)
         shell: powershell
         run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force -Scope CurrentUser
           Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
           .\build\Test-Source.ps1
+
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Pester (Windows PowerShell 5.1)
         shell: powershell
         run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
           Import-Module Pester -RequiredVersion 5.7.1
           $cfg = New-PesterConfiguration
           $cfg.Run.Path = 'tests'

@@ -13,6 +13,21 @@ $smoke = @{
     Step = -1; Name = ''; Seen = 0; Busy = $false; Started = [Diagnostics.Stopwatch]::StartNew(); Taken = @{}
 }
 
+function Wait-Paint([int]$milliseconds) {
+    # Menus fade in and windows are drawn later: let them finish before the picture.
+    $until = (Get-Date).AddMilliseconds($milliseconds)
+    do { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 } while ((Get-Date) -lt $until)
+}
+
+function Add-PanelPicture([string]$name) {
+    # On top of other programs only for the picture: Windows does not let a test take the focus.
+    $script:PanelForm.TopMost = $true
+    Wait-Paint 300
+    Add-SmokePicture $name $script:PanelForm.Bounds
+    $script:PanelForm.TopMost = $false
+    Test-SmokeLayout $name $script:PanelForm
+}
+
 function Add-SmokePicture([string]$name, $bounds) {
     $bmp = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
     $g = [Drawing.Graphics]::FromImage($bmp)
@@ -53,7 +68,7 @@ function Get-TopWindow {
 
 function Show-MenuPicture([string]$name, $menu, $at) {
     $menu.Show($at)
-    [Windows.Forms.Application]::DoEvents()
+    Wait-Paint 400
     foreach ($i in $menu.Items) { if ($i -is [Windows.Forms.ToolStripMenuItem] -and -not $i.Text) { $smoke.Problems.Add("$name has an item without text") } }
     Add-SmokePicture $name $menu.Bounds
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -70,7 +85,7 @@ $steps = @(
     @{ Name = 'panel'; Do = {
         $w = [Diagnostics.Stopwatch]::StartNew(); Show-Panel; [Windows.Forms.Application]::DoEvents()
         $smoke.Notes.Add("panel opened in $($w.ElapsedMilliseconds) ms") } }
-    @{ Name = 'panel-shot'; Wait = 1500; Do = { Add-SmokePicture 'panel' $script:PanelForm.Bounds; Test-SmokeLayout 'panel' $script:PanelForm } }
+    @{ Name = 'panel-shot'; Wait = 1500; Do = { Add-PanelPicture 'panel' } }
     @{ Name = 'panel-menus'; Do = { foreach ($n in 'PanelApps', 'PanelFiles', 'PanelBattery', 'PanelDiagnostics', 'PanelMore') { $m = New-PanelMenu $n; Show-MenuPicture "menu-$n" $m (New-Object Drawing.Point 20, 20); $m.Dispose() } } }
     @{ Name = 'classicmenu'; Do = { $script:ClassicMenu = $true; Show-MenuPicture 'classicmenu' $notify.ContextMenuStrip (New-Object Drawing.Point 20, 20); $script:ClassicMenu = $false } }
     @{ Name = 'apps'; Stay = 8; Do = { Show-AppManagerDialog } }
@@ -98,9 +113,9 @@ $steps = @(
         try { [void](Show-AppDialog $form) } finally { $form.Dispose() } } }
     @{ Name = 'consent'; Do = { $script:UpdateCheckMode = 'ask'; $script:FirstRun = $false; Show-StartNotices; $script:UpdateCheckMode = 'off' } }
     @{ Name = 'update'; Do = { [void](Show-ChoiceDialog (T 'UpdTitle') (T 'UpdNewAvailAuto' @('9.9.9')) @(@{ Id = 'a'; Text = (T 'UpdBtnUpdate'); Kind = 'Primary' }, @{ Id = 'b'; Text = (T 'UpdBtnNotes') }, @{ Id = 'later'; Text = (T 'UpdBtnLater') }) 'later') } }
-    @{ Name = 'report'; Do = { Show-ReportDialog 'Report' "line 1`r`nline 2" } }
+    @{ Name = 'report'; Do = { Show-ReportDialog (T 'DiagTitle') (Get-ShareableDiagnostics) } }
     @{ Name = 'steps'; Do = { $script:SmokePhone = $script:ActiveSerial; [IO.File]::WriteAllText((Join-Path $App 'tools\adb\devices.txt'), "List of devices attached`n`n") } }
-    @{ Name = 'steps-shot'; Wait = 9000; Do = { Update-Panel $script:PanelForm.Tag; Add-SmokePicture 'panel-nophone' $script:PanelForm.Bounds; Test-SmokeLayout 'panel-nophone' $script:PanelForm; if ($script:ActiveSerial) { $smoke.Problems.Add('the phone did not disappear') } } }
+    @{ Name = 'steps-shot'; Wait = 9000; Do = { Update-Panel $script:PanelForm.Tag; Add-PanelPicture 'panel-nophone'; if ($script:ActiveSerial) { $smoke.Problems.Add('the phone did not disappear') } } }
     @{ Name = 'exit'; Do = { $smoke.ExitAsked = $true; Request-AppExit } }
 )
 if ($Only) { $steps = @($steps | Where-Object { $_.Name -in @('start', 'exit') + $Only.Split(',') }) }
