@@ -1,0 +1,156 @@
+﻿#Requires -Version 5.1
+# Installer and uninstaller. Their functions work on temporary folders: nothing on this computer is changed.
+BeforeAll {
+    $script:RepoRoot = Split-Path -Parent $PSScriptRoot
+    function Get-BatPart([string]$name, [string[]]$functions) {
+        # The text of the chosen functions and, for the installer, its texts in both languages
+        $text = [IO.File]::ReadAllText((Join-Path $script:RepoRoot $name), [Text.Encoding]::UTF8)
+        $text = $text.Substring($text.LastIndexOf('###PS_START###') + 14)
+        $ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null)
+        $found = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $functions -contains $n.Name }, $false))
+        $found.Count | Should -Be $functions.Count
+        $parts = @($found | ForEach-Object { $_.Extent.Text })
+        foreach ($name in '$script:S', '$script:SettingsFiles') {
+            $assign = $ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $name }, $true)
+            if ($assign) { $parts += $assign.Extent.Text }
+        }
+        return ($parts -join "`n")
+    }
+    $script:Lang = 'EN'
+    . ([scriptblock]::Create((Get-BatPart 'Install_ADB_Monitor.bat' @('L', 'Assert-ToolsIdle', 'Stop-OwnAdb', 'Get-SettingsDir', 'Save-InstallerSettings', 'Get-InitialShortcuts', 'Save-ToolPathFile'))))
+    . ([scriptblock]::Create((Get-BatPart 'Uninstall_ADB_Monitor.bat' @('Remove-OwnFiles', 'Remove-EmptyFolder', 'Remove-Shortcuts'))))
+    function New-LabFolder { (New-Item -ItemType Directory -Path (Join-Path ([string]$TestDrive) ([guid]::NewGuid().ToString('N')))).FullName }
+    function Set-LabFile([string]$path, [string]$text = 'x') { [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path)); [IO.File]::WriteAllText($path, $text) }
+}
+
+Describe 'Settings folder and update from 2.8.0 (TECH-016)' {
+    It 'an installed copy keeps settings in the user profile, a portable copy next to itself' {
+        Get-SettingsDir 'E:\ADB' $true | Should -Be 'E:\ADB'
+        Get-SettingsDir 'C:\x\ADBMonitor' $false | Should -Be (Join-Path $env:LOCALAPPDATA 'ADB Monitor')
+    }
+    It 'an update brings the old settings along and changes only the language' {
+        $program = New-LabFolder
+        $settings = Join-Path (New-LabFolder) 'ADB Monitor'
+        [IO.File]::WriteAllLines((Join-Path $program 'adb_monitor_config.txt'), [string[]]@('Language=PL', 'ChargeLimit=85', 'PlugHost=http://192.168.1.50', 'ShizukuCommand=sh a=b'))
+        Set-LabFile (Join-Path $program 'scrcpy_path.txt') 'tools\scrcpy\scrcpy.exe'
+        Save-InstallerSettings $program $settings 'EN'
+        $lines = [IO.File]::ReadAllLines((Join-Path $settings 'adb_monitor_config.txt'))
+        $lines | Should -Contain 'ChargeLimit=85'
+        $lines | Should -Contain 'ShizukuCommand=sh a=b'
+        $lines | Should -Contain 'Language=EN'
+        # Without this entry the program knows the settings come from an older version.
+        ($lines -match '^ConfigVersion|^FirstRun') | Should -BeNullOrEmpty
+        Get-Content (Join-Path $settings 'scrcpy_path.txt') | Should -Be 'tools\scrcpy\scrcpy.exe'
+        [IO.File]::Exists((Join-Path $program 'adb_monitor_config.txt')) | Should -BeTrue
+    }
+    It 'newer settings in the profile win over old ones left in the program folder' {
+        $program = New-LabFolder
+        $settings = New-LabFolder
+        Set-LabFile (Join-Path $program 'adb_monitor_config.txt') "Language=PL`r`nChargeLimit=80"
+        Set-LabFile (Join-Path $settings 'adb_monitor_config.txt') "ConfigVersion=3`r`nLanguage=PL`r`nChargeLimit=0"
+        Save-InstallerSettings $program $settings 'PL'
+        Get-Content (Join-Path $settings 'adb_monitor_config.txt') | Should -Be @('ConfigVersion=3', 'Language=PL', 'ChargeLimit=0')
+    }
+    It 'a new installation is marked as the first start' {
+        $settings = New-LabFolder
+        Save-InstallerSettings (New-LabFolder) $settings 'PL'
+        Get-Content (Join-Path $settings 'adb_monitor_config.txt') | Should -Be @('ConfigVersion=3', 'FirstRun=1', 'Language=PL')
+    }
+    It 'the program reads the mark once and does not write it again' {
+        . (Join-Path $PSScriptRoot 'Source.ps1')
+        Reset-TestState
+        [IO.File]::WriteAllText($script:MonitorConfigFile, "ConfigVersion=3`r`nFirstRun=1`r`nLanguage=EN`r`n")
+        Load-MonitorConfig
+        $script:FirstRun | Should -BeTrue
+        $script:Lang | Should -Be 'EN'
+        $script:ShowAdvanced | Should -BeFalse
+        Get-ConfigText | Should -Not -Match 'FirstRun'
+    }
+    It 'tool paths inside the program folder are stored without the drive' {
+        $program = New-LabFolder
+        $settings = New-LabFolder
+        Save-ToolPathFile $program $settings 'adb_path.txt' (Join-Path $program 'tools\adb\adb.exe')
+        Get-Content (Join-Path $settings 'adb_path.txt') | Should -Be 'tools\adb\adb.exe'
+    }
+}
+
+Describe 'Shortcuts (UX-010, TECH-014)' {
+    BeforeEach {
+        $base = New-LabFolder
+        $desktop = Join-Path $base 'Desktop'; $startup = Join-Path $base 'Startup'; $programs = Join-Path $base 'Programs'
+        foreach ($d in $desktop, $startup, $programs) { [void][IO.Directory]::CreateDirectory($d) }
+    }
+    It 'an update does not bring back a shortcut the user removed' {
+        Set-LabFile (Join-Path $desktop 'ADB Monitor.lnk')
+        $paths = @{ Desktop = (Join-Path $desktop 'ADB Monitor.lnk'); Autostart = (Join-Path $startup 'ADB Monitor.lnk'); StartMenu = (Join-Path $programs 'ADB Monitor\ADB Monitor.lnk') }
+        $update = Get-InitialShortcuts $true $paths
+        $update.Desktop | Should -BeTrue
+        $update.Autostart | Should -BeFalse
+        $update.StartMenu | Should -BeFalse
+        @((Get-InitialShortcuts $false $paths).Values | Where-Object { -not $_ }).Count | Should -Be 0
+    }
+    It 'the uninstaller removes the shortcuts of both languages and their folder' {
+        foreach ($name in 'ADB Monitor', 'Odinstaluj ADB Monitor', 'Uninstall ADB Monitor') { Set-LabFile (Join-Path $programs "ADB Monitor\$name.lnk") }
+        Set-LabFile (Join-Path $desktop 'ADB Monitor.lnk')
+        Set-LabFile (Join-Path $startup 'ADB Monitor.lnk')
+        Remove-Shortcuts $desktop $startup $programs
+        [IO.Directory]::Exists((Join-Path $programs 'ADB Monitor')) | Should -BeFalse
+        [IO.Directory]::GetFiles($base, '*', 'AllDirectories').Count | Should -Be 0
+    }
+    It 'a file that is not ours stays' {
+        Set-LabFile (Join-Path $programs 'ADB Monitor\ADB Monitor.lnk')
+        Set-LabFile (Join-Path $programs 'ADB Monitor\My notes.lnk')
+        Remove-Shortcuts $desktop $startup $programs
+        [IO.Directory]::GetFiles((Join-Path $programs 'ADB Monitor')) | Should -Be (Join-Path $programs 'ADB Monitor\My notes.lnk')
+    }
+    It 'the uninstaller names are the ones the installer creates' {
+        $removed = (Get-Command Remove-Shortcuts).Definition
+        foreach ($l in 'PL', 'EN') { $removed.Contains("$($script:S[$l]['UninstallLabel']).lnk") | Should -BeTrue }
+    }
+    It 'every file the program keeps in its data folder is known to the uninstaller' {
+        $text = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'Uninstall_ADB_Monitor.bat'))
+        $state = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src\01-State.ps1'))
+        $source = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'adb_monitor.ps1'))
+        $quoted = '[''"]([\w-]+\.[\w.]+)[''"]'
+        $names = @([regex]::Matches($state, 'Join-Path \$dir ' + $quoted) + [regex]::Matches($source, 'Join-Path \$script:AppDataDir ' + $quoted) | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $names.Count | Should -BeGreaterThan 8
+        foreach ($name in $names) { $text.Contains("""$name""") | Should -BeTrue -Because $name }
+    }
+}
+
+Describe 'The program''s own ADB (TECH-007)' {
+    BeforeAll {
+        function Confirm-StopAdb { $script:asked++; return $script:agree }
+        # A long-running program under the name adb.exe, started from a folder of this test
+        $script:cmd = Join-Path $env:SystemRoot 'System32\ping.exe'
+        function Start-LabAdb([string]$folder) {
+            $exe = Join-Path $folder 'tools\adb\adb.exe'
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $exe))
+            Copy-Item -LiteralPath $script:cmd -Destination $exe
+            $process = Start-Process -FilePath $exe -ArgumentList '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru
+            $script:started += $process
+            return @{ Exe = $exe; Process = $process }
+        }
+    }
+    BeforeEach { $script:asked = 0; $script:agree = $true; $script:started = @() }
+    AfterEach { foreach ($p in $script:started) { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(3000) } } }
+    It 'after "Yes" it is stopped and the installation goes on; an ADB from another folder keeps working' {
+        $own = Start-LabAdb (New-LabFolder)
+        $foreign = Start-LabAdb (New-LabFolder)
+        Stop-OwnAdb $own.Exe
+        $script:asked | Should -Be 1
+        $own.Process.WaitForExit(3000) | Should -BeTrue
+        $foreign.Process.HasExited | Should -BeFalse
+        { Assert-ToolsIdle (Split-Path -Parent (Split-Path -Parent $own.Exe)) } | Should -Not -Throw
+    }
+    It 'after "No" nothing is stopped' {
+        $script:agree = $false
+        $own = Start-LabAdb (New-LabFolder)
+        { Stop-OwnAdb $own.Exe } | Should -Throw
+        $own.Process.HasExited | Should -BeFalse
+    }
+    It 'without a running ADB there is no question' {
+        Stop-OwnAdb (Join-Path (New-LabFolder) 'tools\adb\adb.exe')
+        $script:asked | Should -Be 0
+    }
+}

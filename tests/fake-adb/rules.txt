@@ -1,0 +1,14 @@
+devices|40|0|devices.txt
+start-server|50|0|
+kill-server|50|0|
+echo REL=|150|0|caps.txt
+dumpsys battery;|300|0|battery.txt
+echo ===ALL===|300|0|packages.txt
+echo SHIZUKU_PKG=|200|0|bridge.txt
+echo ===IP===|200|0|phone.txt
+dumpsys package|100|0|package.txt
+reverse --list|30|0|reverse.txt
+forward --list|30|0|
+exec-out screencap|100|0|screen.png
+mdns services|100|0|mdns.txt
+version|20|0|Android Debug Bridge version 1.0.41

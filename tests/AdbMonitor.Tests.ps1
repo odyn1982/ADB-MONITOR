@@ -1,9 +1,8 @@
 ﻿#Requires -Version 5.1
-# Pester 5 tests for ADB Monitor. They never start the tray app: functions are
-# extracted from the script with the PowerShell parser and loaded one by one.
+# Files, texts, pure helpers, package safety and the installer. The program itself never starts.
 
 BeforeAll {
-    $script:RepoRoot = Split-Path -Parent $PSScriptRoot
+    . (Join-Path $PSScriptRoot 'Source.ps1')
     $script:MainPath = Join-Path $script:RepoRoot 'adb_monitor.ps1'
 
     function Get-PsAst([string]$text) {
@@ -21,21 +20,6 @@ BeforeAll {
 
     $script:MainText = [System.IO.File]::ReadAllText($script:MainPath, [System.Text.Encoding]::UTF8)
     $script:MainParsed = Get-PsAst $script:MainText
-
-    # Load every top-level function of the main script (no code outside functions runs)
-    $funcs = $script:MainParsed.Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Parent -is [System.Management.Automation.Language.NamedBlockAst] }, $false)
-    foreach ($f in $funcs) { . ([scriptblock]::Create($f.Extent.Text)) }
-
-    # Load selected top-level data assignments (dictionary, safety lists)
-    $wanted = @('$script:Strings', '$script:CriticalPackages', '$script:WarnPackagePatterns')
-    $assigns = $script:MainParsed.Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Parent -is [System.Management.Automation.Language.NamedBlockAst] }, $false)
-    foreach ($a in $assigns) {
-        if ($wanted -contains $a.Left.Extent.Text) { . ([scriptblock]::Create($a.Extent.Text)) }
-    }
-    $script:Lang = 'EN'
-    $script:UadList = @{}
-
-    function Write-AppLog { param($message, $errorRecord) }
 }
 
 Describe 'Script syntax' {
@@ -50,6 +34,24 @@ Describe 'Script syntax' {
         $text = Get-BatPsText (Join-Path $script:RepoRoot $Name)
         $text | Should -Not -BeNullOrEmpty
         (Get-PsAst $text).Errors.Count | Should -Be 0
+    }
+    It 'adb_monitor.ps1 is the current merge of src\' {
+        $check = Join-Path $script:RepoRoot 'build\Merge-Source.ps1'
+        { & $check -Check } | Should -Not -Throw
+    }
+    It 'no function is longer than 80 lines' {
+        $long = foreach ($file in [IO.Directory]::GetFiles((Join-Path $script:RepoRoot 'src'), '*.ps1')) {
+            foreach ($f in (Get-PsAst ([IO.File]::ReadAllText($file))).Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+                if ($f.Extent.EndLineNumber - $f.Extent.StartLineNumber -ge 80) { $f.Name }
+            }
+        }
+        $long | Should -BeNullOrEmpty
+    }
+    It 'every function and every state variable is used' {
+        $names = @($script:MainParsed.Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false) | ForEach-Object { $_.Name })
+        $names.Count | Should -BeGreaterThan 300
+        ($names | Group-Object | Where-Object Count -gt 1) | Should -BeNullOrEmpty
+        @($names | Where-Object { [regex]::Matches($script:MainText, '(?<![\w-])' + [regex]::Escape($_) + '(?![\w-])').Count -lt 2 }) | Should -BeNullOrEmpty
     }
     It 'does not use null-coalescing or null-conditional operators (PowerShell 7 only)' {
         $tokens = $null; $errors = $null
@@ -107,7 +109,7 @@ Describe 'Localization' {
     }
     It 'every key used with T exists in the dictionary' {
         $used = @([regex]::Matches($script:MainText, '\bT\s+["'']([A-Za-z0-9_]+)["'']') | ForEach-Object { $_.Groups[1].Value })
-        $used += @([regex]::Matches($script:MainText, 'Add-LocMenuItem\s+\S+\s+"([A-Za-z0-9_]+)"') | ForEach-Object { $_.Groups[1].Value })
+        $used += @($script:AppCommands.Values | ForEach-Object { $_.Key; $_.Tag } | Where-Object { $_ })
         $missing = @($used | Sort-Object -Unique | Where-Object { -not $script:Strings['EN'].ContainsKey($_) })
         $missing | Should -BeNullOrEmpty
     }
@@ -272,6 +274,20 @@ Describe 'Package safety' {
         $m = ConvertFrom-UadJson $json
         $m['com.b'].Removal | Should -Be 'Unsafe'
         $m['com.a'].List | Should -Be 'Oem'
+    }
+}
+
+Describe 'Workflows (TECH-012)' {
+    It 'the weekly cleanup cannot touch releases' {
+        $text = [IO.File]::ReadAllText((Join-Path $script:RepoRoot '.github\workflows\weekly-cleanup.yml'))
+        $text | Should -Not -Match '(?i)contents:\s*write'
+        $text | Should -Not -Match '(?i)releases'
+        $text | Should -Match 'KEEP_DAYS = 90'
+    }
+    It 'tools of the build have fixed versions' {
+        foreach ($name in 'ci.yml', 'release.yml') {
+            [IO.File]::ReadAllText((Join-Path $script:RepoRoot ".github\workflows\$name")) | Should -Not -Match 'Install-Module (?!.*RequiredVersion)'
+        }
     }
 }
 

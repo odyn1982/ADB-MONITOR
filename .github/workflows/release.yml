@@ -16,9 +16,10 @@ jobs:
       - name: Run tests
         shell: powershell
         run: |
+          .\build\Merge-Source.ps1 -Check
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
-          Import-Module Pester -MinimumVersion 5.5.0
+          Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
+          Import-Module Pester -RequiredVersion 5.7.1
           $cfg = New-PesterConfiguration
           $cfg.Run.Path = 'tests'
           $cfg.Run.Exit = $true
@@ -69,7 +70,7 @@ jobs:
             const link = `https://github.com/${repo.owner}/${repo.repo}/blob/${tag}/CHANGELOG.md`
             const {data: release} = await github.rest.repos.createRelease({
               ...repo, tag_name: tag, name: `ADB Monitor ${tag}`, draft: true,
-              body: `[Zmiany / Changes](${link})\n\nZIP + SHA-256. Windows PowerShell 5.1.\n\nZamknij program przed instalacją. Home Assistant wymaga HTTPS i ponownego wpisania tokenu.\n\nExit before installing. Home Assistant requires HTTPS and token re-entry.`
+              body: `[Zmiany / Changes](${link})\n\nZIP + SHA-256. Windows PowerShell 5.1.\n\nZamknij ADB Monitor, rozpakuj cały ZIP i uruchom Install_ADB_Monitor.bat. Ustawienia zostają.\n\nExit ADB Monitor, extract the whole ZIP and run Install_ADB_Monitor.bat. Your settings are kept.`
             })
             for (const name of [zip, zip + '.sha256']) {
               const data = fs.readFileSync(name)

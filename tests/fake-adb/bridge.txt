@@ -1,0 +1,5 @@
+SHIZUKU_PKG=package:/data/app/moe.shizuku/base.apk
+PORTER_PKG=
+SDMSE_PKG=
+SHIZUKU_RUN=shizuku_server
+PORTER_RUN=

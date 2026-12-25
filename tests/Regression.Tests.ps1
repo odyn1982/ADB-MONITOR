@@ -1,38 +1,21 @@
 #Requires -Version 5.1
 # Regression tests for the audit of 2.7.0. No device or network required.
 BeforeAll {
-    Add-Type -AssemblyName System.Windows.Forms
-    $path = Join-Path (Split-Path -Parent $PSScriptRoot) 'adb_monitor.ps1'
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$null,[ref]$null)
-    $names = 'Update-BackgroundAdbTasks','Stop-AllBackgroundAdbTasks','Complete-AdbChain','Save-AppLogcat','Show-AppPermissionsDialog','ConvertFrom-RuntimePermissions','Get-Sha256FromChecksumText','Stop-LiveLogcat','Update-AdbStatus','Read-BgFileText'
-    foreach ($fn in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
-        if ($names -contains $fn.Name) { . ([scriptblock]::Create($fn.Extent.Text)) }
-    }
+    . (Join-Path $PSScriptRoot 'Source.ps1')
     function T($key) { $key }
-    function Show-Balloon($title,$message) { $script:notice=$message }
-    function Write-AppLog { }
     function Show-SavedLogInExplorer { }
     function Get-LogDirectory { $TestDrive }
     function Get-DeviceLogHeader { 'header ' }
     function Get-SafeFileName { 'lab' }
-    function Get-ApkInfo { }
-    function Invoke-Adb { if($args[0] -eq 'devices -l'){return 'B device model:PhoneB'};return '42' }
+    function Invoke-Adb { '42' }
     function Invoke-AdbUtf8 { @{Success=$true;Output="runtime permissions:`n  android.permission.CAMERA: granted=true";Error='';TimedOut=$false} }
-    function Invoke-WithPausedTimer { $script:opened=$true; return [Windows.Forms.DialogResult]::Cancel }
-    function Check-BackgroundLogs {}
-    function Get-DeviceCapabilities {}
-    function Update-CapabilitiesMenu {}
-    function Update-DevicesMenu {}
-    function Set-TrayText {}
-    function Get-BatteryTelemetry {}
-    function Update-BridgeMenuStatus {}
-    function Get-PrivilegeBridgeStatus {}
+    function Show-AppDialog { $script:opened=$true; return 'Cancel' }
+    . $script:FakeCalls
 }
 Describe 'Kontrakty integracyjne' {
     BeforeEach {
-        $script:BgTasks = New-Object System.Collections.Generic.List[object]
-        $script:Recovery=@{}; $script:RecentJobs=New-Object System.Collections.Queue
-        $script:notice=''; $script:opened=$false
+        Reset-TestState
+        $script:opened=$false
     }
     It 'TECH-001 finalizuje zadanie bez procesu' {
         $script:BgTasks.Add(@{Kind='test';Results=New-Object System.Collections.Generic.List[object];Index=0;ArgList=@('fake');Proc=$null})
@@ -46,7 +29,7 @@ Describe 'Kontrakty integracyjne' {
         $results=New-Object System.Collections.Generic.List[object]
         $results.Add(@{Text='Success';ExitCode=0})
         Complete-AdbChain @{Results=$results;Ctx=@{Name='demo'};Kind='apk';ArgList=@('fake')}
-        $script:notice | Should -Be 'ApkDoneBody'
+        $script:Balloons[-1] | Should -Be 'ApkDoneTitle | ApkDoneBody'
     }
     It 'TECH-002 log zawiera dane' {
         Save-AppLogcat 'A' 'org.example'
@@ -60,17 +43,18 @@ Describe 'Kontrakty integracyjne' {
         $script:LogcatRawFile=Join-Path $TestDrive 'data.raw'
         Set-Content $script:LogcatRawFile 'sample'
         $script:LogcatFinalFile=Join-Path $TestDrive 'missing/log.txt'
-        $script:itemLogcatLive=@{Text=''}
         Stop-LiveLogcat
+        $script:Balloons[-1] | Should -Be 'LiveLogSaveErrTitle | RecoveryLog'
         Test-Path (Join-Path $TestDrive 'data.raw') | Should -BeTrue
     }
     It 'PRODUCT-001 nie laczy nowego celu ze starym statusem' {
-        $script:LastState='device';$script:PreferredSerial='A';$script:ActiveSerial='A'
-        $script:CapsSerial='A';$script:LastBatteryCheck=Get-Date
-        $script:itemStatus=@{Text='PhoneA 90%'};$script:notify=@{};$script:itemBatSummary=@{}
-        Update-AdbStatus
-        "$script:ActiveSerial $($script:itemStatus.Text)" | Should -Not -Match '^B |PhoneA 90%'
+        Set-TestPhone 'A' 'PhoneA'
+        $script:PreferredSerial='A'; $script:LastBatInfo=@{Level=90}; Show-DeviceStatusText
+        $script:StatusText | Should -Match 'PhoneA.*90%'
+        Update-AdbStatus $false "List of devices attached`nB device model:PhoneB"
+        "$script:ActiveSerial $script:StatusText $($notify.Text)" | Should -Not -Match '^B |PhoneA|90%'
         $script:ActiveSerial | Should -BeNullOrEmpty
+        $script:LastBatInfo | Should -BeNullOrEmpty
     }
     It 'TECH-006 odrzuca sume innego pliku' {
         $h='a'*64

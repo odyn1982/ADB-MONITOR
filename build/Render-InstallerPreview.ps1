@@ -12,16 +12,21 @@ $ps = $ps.Substring(0, $cut)
 $env:BAT_FILE = $bat
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 . ([scriptblock]::Create($ps))
+$form.Opacity = 0
+$form.ShowInTaskbar = $false
+$form.Show()
 foreach ($lang in @('PL', 'EN')) {
     $cmbLang.SelectedIndex = if ($lang -eq 'PL') { 0 } else { 1 }
-    $form.Opacity = 0
-    $form.ShowInTaskbar = $false
-    if (-not $form.Visible) { $form.Show() }
-    [System.Windows.Forms.Application]::DoEvents()
-    $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-    $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-    $bmp.Save((Join-Path $OutDir "installer_$lang.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-    $bmp.Dispose()
+    foreach ($open in $false, $true) {
+        Set-ToolsExpanded $open
+        [System.Windows.Forms.Application]::DoEvents()
+        $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmp.Save((Join-Path $OutDir "installer$(if ($open) { '-tools' })_$lang.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        Write-Host "$lang tools=$open $($form.Width)x$($form.Height)"
+        # 1366x768 at 125% leaves 574 lines of this window's own pixels.
+        if (-not $open -and $form.Height -gt 574) { throw "The basic window is too high: $($form.Height)" }
+    }
 }
 $form.Hide()
-Write-Host "Form size: $($form.Width)x$($form.Height)"

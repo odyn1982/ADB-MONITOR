@@ -1,23 +1,17 @@
 #Requires -Version 5.1
 BeforeAll {
-    Add-Type -AssemblyName System.Windows.Forms,System.IO.Compression,System.IO.Compression.FileSystem
-    $main = Join-Path (Split-Path -Parent $PSScriptRoot) 'adb_monitor.ps1'
-    $ast = [Management.Automation.Language.Parser]::ParseFile($main,[ref]$null,[ref]$null)
-    $functions = $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)
-    foreach ($fn in $functions) { . ([scriptblock]::Create($fn.Extent.Text)) }
-    function Write-AppLog {}
-    function Show-Balloon {}
+    . (Join-Path $PSScriptRoot 'Source.ps1')
+    $main = Join-Path $script:RepoRoot 'adb_monitor.ps1'
+    $script:ast = [Management.Automation.Language.Parser]::ParseFile($main,[ref]$null,[ref]$null)
     function T($key) { $key }
     function Set-PhoneChargingState { @{Success=$script:restoreOk} }
     function Invoke-AdbUtf8 { $script:response }
-    function Invoke-SmartPlugWith { throw 'Unexpected network request' }
-    $helper = $ast.Find({param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -and
-        $n.Value.StartsWith('param([string]$PlanFile)')},$true).Value
+    function Invoke-HttpAndWait { throw 'Unexpected network request' }
+    $script:helper = $script:UpdateHelper
 }
 Describe 'Charging recovery' {
     BeforeEach {
-        $script:Recovery = @{}
-        $script:RecoveryBlocked = $false
+        Reset-TestState
         $script:RecoveryFile = Join-Path $TestDrive 'state.json'
         $script:ActiveSerial = 'A'
         $script:PlugHost = 'plug.local'
@@ -114,7 +108,8 @@ Describe 'Boundaries and operator intent' {
             Complete-AdbChain @{Kind='test';Results=@(@{ExitCode=0});Ctx=@{Serial="D$_"};ArgList=@('private123')}
         }
         $script:RecentJobs.Count | Should -Be 20
-        ($script:RecentJobs -join ',') | Should -Not -Match 'private123'
+        ($script:RecentJobs | ConvertTo-Json -Depth 4) | Should -Not -Match 'private123'
+        @($script:RecentJobs)[0].Text | Should -Match 'test'
     }
     It 'rejects two flattened archive entries with the same destination' {
         $archive=Join-Path $TestDrive 'example.xapk'
@@ -151,13 +146,34 @@ Describe 'Update validation' {
         Set-Content (Join-Path $staging 'README_EN.txt') 'new'
         $planFile=Join-Path $dir 'plan.json'
         @{StageDir=$staging.FullName;TargetDir=$dir.FullName;TargetScript=$old;ParentPid=2147483647;
+          WaitMs=1000;NewVer='9.9.9';LogFile=(Join-Path $dir 'log.txt');StillRunning='still running';
           CleanupDir=$dir.FullName;FailBody='{0}';FailTitle='test'} | ConvertTo-Json | Set-Content $planFile
         # Run the actual transaction, replacing only the final UI and fallback launch.
-        $testHelper=$helper.Replace('if ($restored) { Start-Process','if ($false) { Start-Process')
+        $helper | Should -Match ([regex]::Escape('if ($restored -and -not $oldRunning) { Start-Process'))
+        $testHelper=$helper.Replace('if ($restored -and -not $oldRunning) { Start-Process','if ($false) { Start-Process')
         $testHelper=$testHelper -replace '(?m)^ +\[void\]\[Windows.Forms.MessageBox\]::Show.*$','    return $why'
         $why=& ([scriptblock]::Create($testHelper)) $planFile
         $why | Should -Match 'No startup confirmation'
         Get-Content $old | Should -Be '# original'
         Test-Path (Join-Path $dir 'README_EN.txt') | Should -BeFalse
+    }
+    It 'TECH-017 changes nothing and says why when the old copy is still running' {
+        $dir=New-Item -ItemType Directory -Path (Join-Path $TestDrive 'still running')
+        $staging=New-Item -ItemType Directory -Path (Join-Path $dir 'staging')
+        $old=Join-Path $dir 'adb_monitor.ps1'
+        Set-Content $old '# original'
+        Set-Content (Join-Path $staging 'adb_monitor.ps1') '# new'
+        $planFile=Join-Path $dir 'plan.json'
+        $log=Join-Path $dir 'log.txt'
+        # The "old copy" is this test process: it cannot end while the helper waits.
+        @{StageDir=$staging.FullName;TargetDir=$dir.FullName;TargetScript=$old;ParentPid=$PID;
+          WaitMs=500;NewVer='9.9.9';LogFile=$log;StillRunning='The old copy is still running';
+          CleanupDir=$dir.FullName;FailBody='{0}';FailTitle='test'} | ConvertTo-Json | Set-Content $planFile
+        $testHelper=$helper.Replace('{ Start-Process -FilePath $psExe -ArgumentList $launch','{ throw "A second copy must not start"; Start-Process -FilePath $psExe -ArgumentList $launch')
+        $testHelper=$testHelper -replace '(?m)^ +\[void\]\[Windows.Forms.MessageBox\]::Show.*$','    return $why'
+        $why=& ([scriptblock]::Create($testHelper)) $planFile
+        $why | Should -Match 'The old copy is still running'
+        Get-Content $old | Should -Be '# original'
+        Get-Content $log | Should -Match '9\.9\.9 not applied'
     }
 }

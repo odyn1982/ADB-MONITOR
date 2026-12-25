@@ -1,0 +1,7 @@
+Packages:
+  Package [com.example.app] (abc):
+    versionCode=141 minSdk=24 targetSdk=34
+    versionName=1.4.1
+    runtime permissions:
+      android.permission.CAMERA: granted=true, flags=[ USER_SET]
+      android.permission.RECORD_AUDIO: granted=false, flags=[ ]

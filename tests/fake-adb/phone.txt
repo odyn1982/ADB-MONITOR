@@ -1,0 +1,12 @@
+===IP===
+192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.50
+===WLAN===
+    inet 192.168.1.50/24 brd 192.168.1.255 scope global wlan0
+===SIZE===
+Physical size: 1080x2400
+===DENS===
+Physical density: 420
+===DF===
+Filesystem Size Used Avail Use% Mounted on
+/dev/block/dm-5 108G 61G 47G 57% /data
+===END===

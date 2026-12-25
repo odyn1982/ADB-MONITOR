@@ -13,7 +13,7 @@ $meta = Join-Path $OutputDirectory ("Version-" + [guid]::NewGuid().ToString('N')
 try {
     Set-Content -LiteralPath $meta -Encoding ASCII -Value ('[assembly:System.Reflection.AssemblyFileVersion("' + $version + '")]')
     $icon = Join-Path $root 'icons\usb-connected-256.ico'
-    & $csc /nologo /target:winexe /platform:anycpu /optimize+ /reference:System.Windows.Forms.dll "/win32icon:$icon" "/out:$exe" $meta (Join-Path $PSScriptRoot 'Launcher.cs')
+    & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll "/win32icon:$icon" "/out:$exe" $meta (Join-Path $PSScriptRoot 'Launcher.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
     if ((Get-Item $exe).VersionInfo.FileVersion -ne $version) { throw 'Incorrect launcher version' }
     $probe = Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidden -PassThru -Wait

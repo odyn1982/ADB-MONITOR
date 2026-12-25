@@ -1,0 +1,10 @@
+Current Battery Service state:
+  status: 2
+  health: 2
+  level: 64
+  voltage: 4100
+  temperature: 312
+  technology: Li-ion
+===SYSFS===
+SYS_current_now=1500000
+===TIME===

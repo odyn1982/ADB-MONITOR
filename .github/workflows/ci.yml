@@ -11,47 +11,73 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Pester 5 and PSScriptAnalyzer
+      - name: Files built from src are up to date
+        shell: powershell
+        run: .\build\Merge-Source.ps1 -Check
+
+      - name: Install Pester and PSScriptAnalyzer (fixed versions)
         shell: powershell
         run: |
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
-          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force -Scope CurrentUser
 
-      - name: PSScriptAnalyzer (errors only)
+      - name: PSScriptAnalyzer (errors and warnings, .bat files included)
         shell: powershell
         run: |
-          $files = @('adb_monitor.ps1') + (Get-ChildItem build,tests -Filter '*.ps1').FullName
-          $issues = foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -Severity Error }
-          $issues | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
-          if ($issues) { throw "PSScriptAnalyzer found $(@($issues).Count) error(s)." }
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
+          .\build\Test-Source.ps1
 
       - name: Pester (Windows PowerShell 5.1)
         shell: powershell
         run: |
-          Import-Module Pester -MinimumVersion 5.5.0
+          Import-Module Pester -RequiredVersion 5.7.1
           $cfg = New-PesterConfiguration
           $cfg.Run.Path = 'tests'
           $cfg.Run.Exit = $true
           $cfg.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $cfg
 
-      - name: Build and verify Windows launcher
+  # The program really starts, opens every window, gets installed, updated and removed.
+  # Everything runs with a fake adb.exe: no phone is connected to the test computer.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [ PL, EN ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and verify ADB_Monitor.exe
         shell: powershell
         run: .\build\Build-Launcher.ps1
 
-      - name: Render installer window (PNG preview)
+      - name: Start the program and open every window
+        shell: powershell
+        run: .\tests\Run-Smoke.ps1 -Lang ${{ matrix.lang }}
+
+      - name: Install, update and remove
+        if: always()
+        shell: powershell
+        run: .\tests\Install-Smoke.ps1 -Lang ${{ matrix.lang }}
+
+      - name: Installer window in both languages
         if: always()
         shell: powershell
         run: .\build\Render-InstallerPreview.ps1
 
-      - name: Upload installer preview
+      - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: installer-preview
-          path: preview/*.png
+          name: screenshots-${{ matrix.lang }}
+          path: |
+            preview/*.png
+            preview/*.txt
           if-no-files-found: warn
