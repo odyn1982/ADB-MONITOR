@@ -16,6 +16,8 @@ public static extern bool SetProcessDPIAware();
 public static extern bool DestroyIcon(System.IntPtr hIcon);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool SetForegroundWindow(System.IntPtr hWnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool ShowWindow(System.IntPtr hWnd, int command);
 '@
 # Must run before the first window: otherwise Windows stretches (blurs) every window at 125%+.
 [void][AdbMonitor.Native]::SetProcessDPIAware()

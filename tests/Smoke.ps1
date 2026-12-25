@@ -5,7 +5,7 @@ param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Out, [s
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 # Before the first window, like the program itself: otherwise Windows shows a stretched 96 DPI picture.
-Add-Type -Namespace AdbMonitorTest -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+Add-Type -Namespace AdbMonitorTest -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'
 [void][AdbMonitorTest.Dpi]::SetProcessDPIAware()
 [void][IO.Directory]::CreateDirectory($Out)
 $smoke = @{
@@ -57,6 +57,7 @@ function Test-SmokeLayout([string]$name, $form) {
             if ($c -is [Windows.Forms.TextBox] -or $c -is [Windows.Forms.ComboBox] -or $c -is [Windows.Forms.ListView]) { if (-not $c.AccessibleName) { $smoke.Problems.Add("$what has no accessible name") } }
         }
     }
+    if (-not [AdbMonitorTest.Dpi]::IsWindowVisible($form.Handle)) { $smoke.Problems.Add("$name is not visible on the screen") }
     $area = [Windows.Forms.Screen]::FromControl($form).WorkingArea
     if (-not $area.Contains($form.Bounds)) { $smoke.Problems.Add("$name window $($form.Bounds) outside the screen $area") }
 }

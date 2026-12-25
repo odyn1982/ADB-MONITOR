@@ -16,6 +16,8 @@ public static extern bool SetProcessDPIAware();
 public static extern bool DestroyIcon(System.IntPtr hIcon);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool SetForegroundWindow(System.IntPtr hWnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool ShowWindow(System.IntPtr hWnd, int command);
 '@
 # Must run before the first window: otherwise Windows stretches (blurs) every window at 125%+.
 [void][AdbMonitor.Native]::SetProcessDPIAware()
@@ -2485,6 +2487,8 @@ function New-AppForm([string]$title, [int]$width, [int]$height, [switch]$Resizab
     if (-not $Resizable) { $f.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog }
     if ($height -le 0) { $f.Add_Load({ param($s, $e) Set-ContentHeight $s }) }
     $f.Add_Load({ param($s, $e) Limit-FormToScreen $s })
+    # A program started with "hidden" or "minimized" gets its first window that way: Windows ignores the first request to show it.
+    $f.Add_Shown({ param($s, $e) [void][AdbMonitor.Native]::ShowWindow($s.Handle, 1) })
     return $f
 }
 
