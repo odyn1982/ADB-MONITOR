@@ -48,7 +48,15 @@ Raport przygotuj w języku polskim.
 
 ## 2. Kontekst projektu
 
-Poniższy opis stanowi punkt wyjścia oparty na wersji 2.7.0.
+Punktem odniesienia jest [kod z 9b967a09](https://github.com/odyn1982/ADB-MONITOR/tree/9b967a090fab5052a8d3ce2841f409e81a554c22). W raporcie podaj pełny SHA badanego stanu i linki do odpowiednich wierszy w tym commicie.
+
+**Kod i scenariusze weryfikacji**
+
+W wersji 3.0.0 (`src/01-State.ps1`) prześledź start od `src/01-Bootstrap.ps1` po `src/90-Main.ps1`. W `src/05-Transport.ps1`, `src/05-Async.ps1` i `src/24-Jobs.ps1` sprawdź, co dzieje się z wynikiem zlecenia po zmianie urządzenia. Porównaj stan po `Resume-AfterSleep` i `Close-ForSessionEnd` (`src/26-Lifecycle.ps1`). Sprawdź ochronę pakietów w `src/20-PackageSafety.ps1` przed działaniem z menedżera aplikacji.
+
+W Windows PowerShell porównaj `.\build\Merge-Source.ps1 -Check` i `.\build\Test-Source.ps1` z `.github/workflows/ci.yml`. Zestaw pokrycie `tests/AdbMonitor.Tests.ps1` z próbami `tests/Run-Smoke.ps1` i `tests/Install-Smoke.ps1` dla języków macierzy CI. Sprawdź budowanie programu uruchamiającego w `build/Build-Launcher.ps1` i zasady pakowania w `.github/workflows/release.yml`. Próby instalacji ogranicz do odizolowanej maszyny.
+
+Wersja odniesienia to 3.0.0.
 Zweryfikuj go względem aktualnego kodu przed rozpoczęciem audytu.
 
 ### 2.1. Charakterystyka aplikacji
@@ -114,7 +122,7 @@ Rozpocznij analizę od następujących plików:
 
 | Plik | Przedmiot analizy |
 |---|---|
-| `adb_monitor.ps1` | Główna logika, GUI, integracje i procesy |
+| `adb_monitor.ps1` | Wynik scalania źródeł z katalogu `src/` |
 | `Install_ADB_Monitor.bat` | Instalacja i konfiguracja |
 | `tests/AdbMonitor.Tests.ps1` | Testy automatyczne |
 | `.github/workflows/ci.yml` | Kontrola jakości i CI |
@@ -197,10 +205,7 @@ swoje funkcje — nie jest przedmiotem modernizacji ani upiększania.
 
 ## 4. Architektura i jakość kodu
 
-Przeanalizuj architekturę głównego skryptu `adb_monitor.ps1`.
-
-W wersji 2.7.0 zawiera on ponad 8000 linii kodu
-i skupia wiele odpowiedzialności.
+Przeanalizuj jednostki źródłowe w `src/` i wynik ich scalania w `adb_monitor.ps1`. Wskazuj miejsca poprawek w plikach źródłowych. Oceń kolejność załadowania funkcji i wspólny zakres stanu.
 
 Zweryfikuj, jaki wpływ ma obecna organizacja kodu na:
 
@@ -230,34 +235,7 @@ Sprawdź:
 
 Przygotuj diagram aktualnej architektury w Mermaid.
 
-Zaproponuj również docelową architekturę, oceniając zasadność
-stopniowego wydzielenia modułów PowerShell, przykładowo:
-
-```text
-src/
-├── Core/
-│   ├── Configuration.psm1
-│   ├── Logging.psm1
-│   └── Localization.psm1
-├── Adb/
-│   ├── Client.psm1
-│   ├── DeviceTracker.psm1
-│   └── PackageManager.psm1
-├── Services/
-│   ├── Battery.psm1
-│   ├── Diagnostics.psm1
-│   └── Updates.psm1
-├── Integrations/
-│   ├── Scrcpy.psm1
-│   ├── Ffmpeg.psm1
-│   └── SmartPlug.psm1
-└── UI/
-    ├── Tray.psm1
-    ├── Menus.psm1
-    └── Dialogs.psm1
-```
-
-Potraktuj tę strukturę jako hipotezę do oceny.
+Na diagramie wskaż granice między transportem, zadaniami, bieżącym stanem urządzeń i obsługą okien. Wybierz miejsca, w których zmiana kolejności scalania mogłaby zmienić zachowanie. Oceń, czy dalszy podział jest uzasadniony.
 
 Uzasadnij granice modułów, sposób przekazywania stanu,
 obsługę zdarzeń i zgodność z PowerShell 5.1.
@@ -294,7 +272,7 @@ Przeanalizuj w szczególności funkcje:
 - `Update-DeviceTracker`
 - `Stop-DeviceTracker`
 - `Update-AdbStatus`
-- `Invoke-WithPausedTimer`
+- `Invoke-InDialog`
 - `Close-AppCleanly`
 
 ### 5.1. Responsywność
@@ -535,7 +513,7 @@ Odpowiedz na pytania:
 1. Jaką główną wartość dostarcza ADB Monitor?
 2. Czy tę wartość można zrozumieć w ciągu pierwszej minuty?
 3. Czy użytkownik oszczędza czas względem ręcznej obsługi ADB?
-4. Czy najczęstsze operacje działają niezawodnie i bez zbędnych kroków?
+4. Czy najczęstsze operacje działają niezawodnie po utracie połączenia?
 5. Czy liczba funkcji utrudnia korzystanie z produktu?
 6. Które funkcje są najbardziej dojrzałe?
 7. Które funkcje wymagają dopracowania przed dalszą rozbudową?
@@ -584,7 +562,7 @@ Dla każdego przepływu przedstaw:
 - Punkty oczekiwania.
 - Możliwe błędy i sposoby odzyskania kontroli.
 - Miejsca, w których stan lub wynik operacji jest niejednoznaczny.
-- Proponowane uproszczenie kroków, bez przebudowy okien i menu.
+- Oczekiwany wynik po anulowaniu lub ponowieniu.
 - Oczekiwaną korzyść.
 - Kryterium akceptacji poprawki.
 
@@ -646,8 +624,8 @@ Oceń:
 - Informowanie o postępie operacji.
 - Możliwość anulowania zadania.
 - Zachowanie przy braku urządzenia.
-- Liczbę zbędnych potwierdzeń.
-- Intensywność i przydatność powiadomień.
+- Potwierdzenia przed działaniem nieodwracalnym.
+- Zgodność powiadomień z wynikiem zlecenia.
 - Zapamiętywanie ustawień.
 - Zachowanie po ponownym uruchomieniu Windows.
 - Odporność na przypadkowe wykonanie ryzykownej akcji.
@@ -687,11 +665,11 @@ Sprawdź:
 - Podpięcie zdarzeń kontrolek, `NotifyIcon` i `ContextMenuStrip`
   do właściwych funkcji oraz ich odpinanie po zamknięciu okna.
 - Warunki włączania i wyłączania pozycji menu oraz przycisków.
-- Odświeżanie stanu przez `Load-TrayIcon`, `Update-DevicesMenu`
-  i `Update-CapabilitiesMenu`.
+- Odświeżanie stanu przez `Load-TrayIcon`, `Add-DeviceItems`
+  i `Update-MenuItems`.
 - Przekazywanie wyników procesów w tle do właściwego okna.
-- Działanie `T`, `Set-AppLanguage`, `Apply-UiLanguage`
-  i `Add-LocMenuItem`: kompletność tłumaczeń PL/EN, kodowanie
+- Działanie `T`, `Set-AppLanguage`, `Update-UiLanguage`
+  i `New-CommandItem`: kompletność tłumaczeń PL/EN, kodowanie
   znaków oraz teksty pozostające w poprzednim języku po zmianie.
 
 ### 13.2. Okna, formularze, filtry i przyciski
@@ -707,11 +685,11 @@ pozostałych odnalezionych formularzach oraz w funkcjach:
 - `Show-FeatureCompatibilityDialog`
 - `Confirm-ApkInstall`
 - `Show-DropWindow`
-- `Show-TextReportDialog`
+- `Show-ReportDialog`
 - `Show-BatteryHealthDialog`
 - `Show-PortForwardDialog`
 - `Show-SmartPlugDialog`
-- `Show-MdnsDiscoveryDialog`
+- `Show-WifiDialog`
 
 Szukaj wyjątków, martwych akcji, wyścigów i skutków wielokrotnego
 kliknięcia. Sprawdź działanie wyszukiwania i filtrów, skrótów,
@@ -756,7 +734,7 @@ bez oceny stylu językowego.
 Każdy wykryty problem musi posiadać unikalny identyfikator:
 
 - `TECH-001`, `TECH-002` itd.
-- `PRODUCT-001`, `PRODUCT-002` itd.
+- `PROD-001`, `PROD-002` itd.
 - `UI-FUNC-001`, `UI-FUNC-002` itd. — wyłącznie defekty
   funkcjonalne interfejsu.
 
@@ -909,7 +887,7 @@ Oceń każdą kategorię w skali od 0 do 10.
 | Kompletność funkcji | /10 | |
 | Przepływy użytkownika | /10 | |
 | Niezawodność codziennej pracy | /10 | |
-| Łatwość rozpoczęcia pracy | /10 | |
+| Poprawność wykrycia urządzenia przy starcie | /10 | |
 | Obsługa błędów z perspektywy użytkownika | /10 | |
 | Lokalizacja | /10 | |
 | Poprawność działania interfejsu | /10 | |

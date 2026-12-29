@@ -48,7 +48,19 @@ Raport przygotuj w języku polskim.
 
 ## 2. Kontekst projektu
 
-Poniższy opis stanowi punkt wyjścia oparty na wersji 2.7.0.
+Punktem odniesienia jest [kod z 9b967a09](https://github.com/odyn1982/ADB-MONITOR/tree/9b967a090fab5052a8d3ce2841f409e81a554c22). W raporcie podaj pełny SHA badanego stanu i linki do odpowiednich wierszy w tym commicie.
+
+**Kod i scenariusze weryfikacji**
+
+W wersji 3.0.0 (`src/01-State.ps1`) prześledź start od `src/01-Bootstrap.ps1` po `src/90-Main.ps1`. W `src/05-Transport.ps1`, `src/05-Async.ps1` i `src/24-Jobs.ps1` sprawdź, co dzieje się z wynikiem zlecenia po zmianie urządzenia. Porównaj stan po `Resume-AfterSleep` i `Close-ForSessionEnd` (`src/26-Lifecycle.ps1`). Sprawdź ochronę pakietów w `src/20-PackageSafety.ps1` przed działaniem z menedżera aplikacji.
+
+W Windows PowerShell porównaj `.\build\Merge-Source.ps1 -Check` i `.\build\Test-Source.ps1` z `.github/workflows/ci.yml`. Zestaw pokrycie `tests/AdbMonitor.Tests.ps1` z próbami `tests/Run-Smoke.ps1` i `tests/Install-Smoke.ps1` dla języków macierzy CI. Sprawdź budowanie programu uruchamiającego w `build/Build-Launcher.ps1` i zasady pakowania w `.github/workflows/release.yml`. Próby instalacji ogranicz do odizolowanej maszyny.
+
+**Widoki do porównania**
+
+Porównaj wybór urządzenia w `New-TrayMenu` i `New-PanelMenu` (`src/09-Menu.ps1`) z `New-PanelForm`, `Select-PanelDevice` i `Update-JobsBox` (`src/09-Panel.ps1`). Na makietach pokaż dwa telefony tego samego modelu, zadanie w toku i utratę połączenia. Wskaż, po czym użytkownik rozpoznaje adresata operacji w `Show-AppManagerDialog` (`src/13-AppManager.ps1`). Uwzględnij teksty w `src/02-Strings.ps1` oraz kontrolki ustawień i diagnostyki.
+
+Wersja odniesienia to 3.0.0.
 Zweryfikuj go względem aktualnego kodu przed rozpoczęciem audytu.
 
 ### 2.1. Charakterystyka aplikacji
@@ -114,7 +126,7 @@ Rozpocznij analizę od następujących plików:
 
 | Plik | Przedmiot analizy |
 |---|---|
-| `adb_monitor.ps1` | Główna logika, GUI, integracje i procesy |
+| `adb_monitor.ps1` | Wynik scalania źródeł z katalogu `src/` |
 | `Install_ADB_Monitor.bat` | Instalacja i konfiguracja |
 | `tests/AdbMonitor.Tests.ps1` | Testy automatyczne |
 | `.github/workflows/ci.yml` | Kontrola jakości i CI |
@@ -180,10 +192,7 @@ kontrolowane dane testowe i atrapy zależności.
 
 ## 4. Architektura i jakość kodu
 
-Przeanalizuj architekturę głównego skryptu `adb_monitor.ps1`.
-
-W wersji 2.7.0 zawiera on ponad 8000 linii kodu
-i skupia wiele odpowiedzialności.
+Przeanalizuj jednostki źródłowe w `src/` i wynik ich scalania w `adb_monitor.ps1`. Wskazuj miejsca poprawek w plikach źródłowych. Oceń kolejność załadowania funkcji i wspólny zakres stanu.
 
 Zweryfikuj, jaki wpływ ma obecna organizacja kodu na:
 
@@ -213,35 +222,7 @@ Sprawdź:
 
 Przygotuj diagram aktualnej architektury w Mermaid.
 
-Zaproponuj również docelową architekturę, oceniając zasadność
-stopniowego wydzielenia modułów PowerShell, przykładowo:
-
-```text
-src/
-├── Core/
-│   ├── Configuration.psm1
-│   ├── Logging.psm1
-│   └── Localization.psm1
-├── Adb/
-│   ├── Client.psm1
-│   ├── DeviceTracker.psm1
-│   └── PackageManager.psm1
-├── Services/
-│   ├── Battery.psm1
-│   ├── Diagnostics.psm1
-│   └── Updates.psm1
-├── Integrations/
-│   ├── Scrcpy.psm1
-│   ├── Ffmpeg.psm1
-│   └── SmartPlug.psm1
-└── UI/
-    ├── Tray.psm1
-    ├── Menus.psm1
-    ├── Dialogs.psm1
-    └── Theme.psm1
-```
-
-Potraktuj tę strukturę jako hipotezę do oceny.
+Na diagramie wskaż granice między transportem, zadaniami, bieżącym stanem urządzeń i obsługą okien. Wybierz miejsca, w których zmiana kolejności scalania mogłaby zmienić zachowanie. Oceń, czy dalszy podział jest uzasadniony.
 
 Uzasadnij granice modułów, sposób przekazywania stanu,
 obsługę zdarzeń i zgodność z PowerShell 5.1.
@@ -268,7 +249,7 @@ Przeanalizuj w szczególności funkcje:
 - `Update-DeviceTracker`
 - `Stop-DeviceTracker`
 - `Update-AdbStatus`
-- `Invoke-WithPausedTimer`
+- `Invoke-InDialog`
 - `Close-AppCleanly`
 
 ### 5.1. Responsywność
@@ -662,10 +643,10 @@ Przeanalizuj w szczególności:
 
 - `New-DotIcon`
 - `Load-TrayIcon`
-- `Add-LocMenuItem`
-- `Update-DevicesMenu`
-- `Update-CapabilitiesMenu`
-- `Apply-UiLanguage`
+- `New-CommandItem`
+- `Add-DeviceItems`
+- `Update-MenuItems`
+- `Update-UiLanguage`
 - `Show-Balloon`
 - `Show-Toast`
 - `Show-CommandInputDialog`
@@ -675,11 +656,11 @@ Przeanalizuj w szczególności:
 - `Show-FeatureCompatibilityDialog`
 - `Confirm-ApkInstall`
 - `Show-DropWindow`
-- `Show-TextReportDialog`
+- `Show-ReportDialog`
 - `Show-BatteryHealthDialog`
 - `Show-PortForwardDialog`
 - `Show-SmartPlugDialog`
-- `Show-MdnsDiscoveryDialog`
+- `Show-WifiDialog`
 
 Uwzględnij również interfejs instalatora oraz pozostałe
 formularze odnalezione w aktualnej wersji aplikacji.
@@ -786,9 +767,7 @@ Zwróć szczególną uwagę na wykorzystanie:
 - `FormBorderStyle`
 - `TopMost`
 
-Przykładowym punktem rozpoczęcia analizy jest funkcja
-`Show-AppManagerDialog`, która w wersji 2.7.0 tworzy
-formularz o rozmiarze 660 × 580 i ręcznie pozycjonuje kontrolki.
+Zacznij od `Show-AppManagerDialog` w `src/13-AppManager.ps1`. Odczytaj rzeczywiste wymiary, kotwiczenie i reguły zmiany rozmiaru z kodu i porównaj je z uruchomionym oknem.
 
 Zweryfikuj rzeczywisty wpływ takich rozwiązań na interfejs.
 
@@ -848,8 +827,8 @@ Przeanalizuj mechanizm lokalizacji:
 
 - `T`
 - `Set-AppLanguage`
-- `Apply-UiLanguage`
-- `Add-LocMenuItem`
+- `Update-UiLanguage`
+- `New-CommandItem`
 
 Sprawdź kompletność tłumaczeń, spójność terminologii,
 znaki diakrytyczne, kodowanie oraz komunikaty pozostające

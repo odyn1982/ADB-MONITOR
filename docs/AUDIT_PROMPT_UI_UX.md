@@ -46,7 +46,15 @@ Raport przygotuj w języku polskim.
 
 ## 2. Kontekst projektu
 
-Poniższy opis stanowi punkt wyjścia oparty na wersji 2.7.0.
+Punktem odniesienia jest [kod z 9b967a09](https://github.com/odyn1982/ADB-MONITOR/tree/9b967a090fab5052a8d3ce2841f409e81a554c22). W raporcie podaj pełny SHA badanego stanu i linki do odpowiednich wierszy w tym commicie.
+
+W ramach Backend / Core Freeze pomiń ocenę SOLID, wydajności zapytań API, zużycia RAM i CPU oraz testów jednostkowych i regresyjnych. Propozycje ogranicz do istniejącej technologii widoków i dostępnych stanów aplikacji, bez przebudowy logiki.
+
+**Widoki do porównania**
+
+Porównaj wybór urządzenia w `New-TrayMenu` i `New-PanelMenu` (`src/09-Menu.ps1`) z `New-PanelForm`, `Select-PanelDevice` i `Update-JobsBox` (`src/09-Panel.ps1`). Na makietach pokaż dwa telefony tego samego modelu, zadanie w toku i utratę połączenia. Wskaż, po czym użytkownik rozpoznaje adresata operacji w `Show-AppManagerDialog` (`src/13-AppManager.ps1`). Uwzględnij teksty w `src/02-Strings.ps1` oraz kontrolki ustawień i diagnostyki.
+
+Wersja odniesienia to 3.0.0.
 Zweryfikuj go względem aktualnego kodu przed rozpoczęciem audytu.
 
 ### 2.1. Charakterystyka aplikacji
@@ -100,7 +108,7 @@ Rozpocznij analizę od następujących plików:
 
 | Plik | Przedmiot analizy |
 |---|---|
-| `adb_monitor.ps1` | Menu zasobnika, okna, powiadomienia i teksty |
+| `adb_monitor.ps1` | Scalony skrypt z menu i oknami z `src/` |
 | `Install_ADB_Monitor.bat` | Interfejs instalatora |
 | `build/Render-InstallerPreview.ps1` | Podgląd instalatora |
 | `INSTRUKCJA.txt` | Dokumentacja polska |
@@ -239,7 +247,7 @@ Oceń:
 
 Sprawdź także podział funkcji między menu a oknami podrzędnymi,
 w tym `Show-AppManagerDialog`, `Show-SmartPlugDialog`,
-`Show-PortForwardDialog` i `Show-MdnsDiscoveryDialog`, oraz
+`Show-PortForwardDialog` i `Show-WifiDialog`, oraz
 rozmieszczenie ustawień aplikacji.
 
 Rozdziel opcje codzienne od zaawansowanych. Wskaż, które pozycje
@@ -396,8 +404,8 @@ Sprawdź teksty widoczne w interfejsie, przełączane przez:
 
 - `T`
 - `Set-AppLanguage`
-- `Apply-UiLanguage`
-- `Add-LocMenuItem`
+- `Update-UiLanguage`
+- `New-CommandItem`
 
 Sprawdź kompletność tłumaczeń, spójność terminologii,
 znaki diakrytyczne, kodowanie oraz komunikaty pozostające
@@ -427,10 +435,10 @@ Przeanalizuj w szczególności:
 
 - `New-DotIcon`
 - `Load-TrayIcon`
-- `Add-LocMenuItem`
-- `Update-DevicesMenu`
-- `Update-CapabilitiesMenu`
-- `Apply-UiLanguage`
+- `New-CommandItem`
+- `Add-DeviceItems`
+- `Update-MenuItems`
+- `Update-UiLanguage`
 - `Show-Balloon`
 - `Show-Toast`
 - `Show-CommandInputDialog`
@@ -440,11 +448,11 @@ Przeanalizuj w szczególności:
 - `Show-FeatureCompatibilityDialog`
 - `Confirm-ApkInstall`
 - `Show-DropWindow`
-- `Show-TextReportDialog`
+- `Show-ReportDialog`
 - `Show-BatteryHealthDialog`
 - `Show-PortForwardDialog`
 - `Show-SmartPlugDialog`
-- `Show-MdnsDiscoveryDialog`
+- `Show-WifiDialog`
 
 Uwzględnij również interfejs instalatora oraz pozostałe
 formularze odnalezione w aktualnej wersji aplikacji.
@@ -536,9 +544,7 @@ Zwróć szczególną uwagę na wykorzystanie:
 - `FormBorderStyle`
 - `TopMost`
 
-Przykładowym punktem rozpoczęcia analizy jest funkcja
-`Show-AppManagerDialog`, która w wersji 2.7.0 tworzy
-formularz o rozmiarze 660 × 580 i ręcznie pozycjonuje kontrolki.
+Zacznij od `Show-AppManagerDialog` w `src/13-AppManager.ps1`. Odczytaj rzeczywiste wymiary, kotwiczenie i reguły zmiany rozmiaru z kodu i porównaj je z uruchomionym oknem.
 
 Zweryfikuj rzeczywisty wpływ takich rozwiązań na interfejs.
 
