@@ -1,7 +1,8 @@
 ﻿#Requires -Version 5.1
 # Real installation, first start, update and removal, clicked like a person would do it, with a fake adb.exe.
 # It changes shortcuts and settings of the current Windows user, so it runs only on a throwaway test computer.
-param([ValidateSet('PL', 'EN')][string]$Lang = 'EN', [string]$Out = (Join-Path (Split-Path -Parent $PSScriptRoot) 'preview'))
+param([ValidateSet('PL', 'EN')][string]$Lang = 'EN', [string]$Out = (Join-Path (Split-Path -Parent $PSScriptRoot) 'preview'),
+      [string]$ReleaseZip = '')
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only for GitHub Actions: this test installs and removes the program.' }
 . (Join-Path $PSScriptRoot 'WindowTools.ps1')
@@ -32,9 +33,16 @@ function Assert-That([bool]$ok, [string]$what) {
 
 function New-Package {
     [void][IO.Directory]::CreateDirectory($package)
-    foreach ($f in 'Install_ADB_Monitor.bat', 'Uninstall_ADB_Monitor.bat', 'adb_monitor.ps1', 'INSTRUKCJA.txt', 'README_EN.txt', 'CHANGELOG.md', 'icons') { Copy-Item -LiteralPath (Join-Path $root $f) -Destination $package -Recurse }
+    if ($ReleaseZip) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($ReleaseZip, $package)
+        $check = Start-Process -FilePath (Join-Path $package 'ADB_Monitor.exe') -ArgumentList '--check' -WindowStyle Hidden -PassThru -Wait
+        Assert-That ($check.ExitCode -eq 0) 'launcher from the release ZIP'
+    } else {
+        foreach ($f in 'Install_ADB_Monitor.bat', 'Uninstall_ADB_Monitor.bat', 'adb_monitor.ps1', 'INSTRUKCJA.txt', 'README_EN.txt', 'CHANGELOG.md', 'icons') { Copy-Item -LiteralPath (Join-Path $root $f) -Destination $package -Recurse }
+        & (Join-Path $root 'build\Build-Launcher.ps1') -OutputDirectory $package
+    }
     & (Join-Path $PSScriptRoot 'fake-adb\Build-FakeAdb.ps1') -OutputDirectory (Join-Path $package 'tools\adb')
-    & (Join-Path $root 'build\Build-Launcher.ps1') -OutputDirectory $package
 }
 
 function Start-Bat([string]$path) {
@@ -69,6 +77,11 @@ try {
     Write-Host '1. New installation'
     Invoke-Installer 'setup' $false
     foreach ($name in $links.Keys) { Assert-That (Test-Path -LiteralPath $links[$name]) "shortcut: $name" }
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($link in $links.Menu, $links.Desktop, $links.Autostart) {
+        Assert-That ($shell.CreateShortcut($link).TargetPath -eq (Join-Path $program 'ADB_Monitor.exe')) 'shortcut starts the launcher'
+    }
+    Assert-That (-not (Test-Path -LiteralPath (Join-Path $program '.adb-monitor-install'))) 'install committed'
     foreach ($f in 'adb_monitor.ps1', 'ADB_Monitor.exe', 'Uninstall_ADB_Monitor.bat', 'tools\adb\adb.exe') { Assert-That (Test-Path -LiteralPath (Join-Path $program $f)) "file: $f" }
     Assert-That (-not (Test-Path -LiteralPath (Join-Path $program 'adb_monitor_config.txt'))) 'no settings in the program folder'
     $config = Join-Path $settings 'adb_monitor_config.txt'

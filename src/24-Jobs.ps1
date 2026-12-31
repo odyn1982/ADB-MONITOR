@@ -1,14 +1,15 @@
 ﻿# --- Running jobs and their results (one list for every kind of work, one place to stop it) ---
-function Add-JobResult([string]$text, [string]$state = 'ok', [string]$file = '') {
+function Add-JobResult([string]$text, [string]$state = 'ok', [string]$file = '', [string]$serial = $script:JobSerial) {
     # History of the last 20 results. Only the text the user saw is kept, never the command itself.
     if ($script:RecentJobs -isnot [Collections.Queue]) { return }
-    $script:RecentJobs.Enqueue(@{ Text = $text; State = $state; File = $file; When = Get-Date })
+    if ($serial) { $text = "[$serial] $text" }
+    $script:RecentJobs.Enqueue(@{ Text = $text; State = $state; File = $file; Serial = $serial; When = Get-Date })
     while ($script:RecentJobs.Count -gt 20) { [void]$script:RecentJobs.Dequeue() }
 }
 
-function Complete-Job([string]$title, [string]$body, [string]$state = 'ok', [string]$file = '') {
+function Complete-Job([string]$title, [string]$body, [string]$state = 'ok', [string]$file = '', [string]$serial = $script:JobSerial) {
     # state: ok, warn, error, stopped. The balloon disappears, the history entry stays.
-    Add-JobResult "$title $([char]0x2014) $body" $state $file
+    Add-JobResult "$title $([char]0x2014) $body" $state $file $serial
     $icon = switch ($state) { 'ok' { 'Info' } 'error' { 'Error' } default { 'Warning' } }
     Show-Balloon $title $body ([System.Windows.Forms.ToolTipIcon]$icon)
 }
@@ -21,16 +22,22 @@ function Get-JobName([string]$kind) {
 function New-RunningJob([string]$id, [string]$kind, [string]$detail, $started, [bool]$canCancel, $ref, [bool]$blocks = $true) {
     # Blocks: closing the program would lose the result, so the user is asked first.
     $text = Get-JobName $kind
+    $serial = if ($ref.Ctx.Serial) { $ref.Ctx.Serial } elseif ($ref.Serial) { $ref.Serial }
+              elseif ($id -eq 'screenrec') { $script:ScreenRecSerial } elseif ($id -eq 'gnirehtet') { $script:GnirehtetSerial }
+              elseif ($id -eq 'logcat') { $script:LogcatSerial }
+    if ($serial) { $text = "[$serial] $text" }
     if ($detail) { $text += ": $detail" }
     $seconds = if ($started) { [int]((Get-Date) - $started).TotalSeconds } else { 0 }
-    return @{ Id = $id; Kind = $kind; Text = $text; Seconds = $seconds; CanCancel = $canCancel; Ref = $ref; Blocks = $blocks }
+    return @{ Id = $id; Serial = $serial; Kind = $kind; Text = $text; Seconds = $seconds; CanCancel = $canCancel; Ref = $ref; Blocks = $blocks }
 }
 
 function Get-ChainDetail($task) {
     $total = $task.ArgList.Count
     if ($task.Kind -eq 'push') {
-        $leaf = [string]$task.Ctx.Leafs[[Math]::Min($task.Index, $total - 1)]
-        if ($total -gt 1) { return "$leaf ($(T 'JobProgress' @(($task.Index + 1), $total)))" }
+        $index = $task.Index
+        if ($task.Ctx.Parts) { $total = $task.Ctx.Leafs.Count; $index = [int][Math]::Floor($index / 2) }
+        $leaf = [string]$task.Ctx.Leafs[[Math]::Min($index, $total - 1)]
+        if ($total -gt 1) { return "$leaf ($(T 'JobProgress' @(($index + 1), $total)))" }
         return $leaf
     }
     if ($task.Ctx.Name) { return [string]$task.Ctx.Name }
@@ -43,7 +50,7 @@ function Get-RunningJobs {
     $jobs = @()
     foreach ($task in $script:BgTasks.ToArray()) {
         # An interrupted sideload or installation can leave the phone in a bad state, so it has no "Stop".
-        $jobs += New-RunningJob $task.Id $task.Kind (Get-ChainDetail $task) $task.Created ($task.Kind -in 'push', 'apkpull', 'recpull') $task
+        $jobs += New-RunningJob $task.Id $task.Kind (Get-ChainDetail $task) $task.Created ($task.Kind -in 'push', 'apkpull', 'recpull' -and -not ($task.Ctx.Parts -and $task.Index % 2)) $task
     }
     foreach ($run in $script:ToolRuns.ToArray()) {
         if ($run.Kind -eq 'mirror') { continue }
@@ -97,8 +104,14 @@ function Test-ChainOk($task, $results) {
 }
 
 function Complete-AdbChain($task) {
+    $previous = $script:JobSerial
+    $script:JobSerial = $task.Ctx.Serial
+    try {
     $ctx = $task.Ctx
     $results = @($task.Results | ForEach-Object { $_ })
+    if ($task.Kind -eq 'push' -and $ctx.Parts) {
+        $results = @(Get-PushResults $ctx $results)
+    }
     if ($ctx.TempDir) { Remove-TempDirSafe $ctx.TempDir }
     if ($task.Cancelled) { Complete-CancelledChain $task $results; return }
     switch ($task.Kind) {
@@ -114,6 +127,7 @@ function Complete-AdbChain($task) {
             else { Add-JobResult "$(Get-JobName $task.Kind) $([char]0x2014) $(T 'NotVerified')" 'warn' }
         }
     }
+    } finally { $script:JobSerial = $previous }
 }
 
 function Complete-CancelledChain($task, $results) {
@@ -125,22 +139,34 @@ function Complete-CancelledChain($task, $results) {
         $done = @($results | Where-Object { Test-AdbTransferOk $_ }).Count
         if ($done) { Request-MediaScan $ctx $results }
         # Only the file that was being copied; one that is complete stays.
-        if ($results.Count -and -not (Test-AdbTransferOk $results[-1])) { Remove-PartialPush $ctx ($results.Count - 1) }
+        if (-not $ctx.Parts -and $results.Count -and -not (Test-AdbTransferOk $results[-1])) { Remove-PartialPush $ctx ($results.Count - 1) }
     }
     $body = switch ($task.Kind) {
         'recpull' { T 'RecPullKept' @((T 'OperationStopped'), $ctx.Remote) }
-        'push'    { T 'PushDoneBody' @($done, $task.ArgList.Count) }
+        'push'    { T 'PushDoneBody' @($done, $ctx.Leafs.Count) }
         default   { Get-ChainDetail $task }
     }
     Complete-Job (T 'JobStopped' @((Get-JobName $task.Kind))) $body 'stopped'
 }
 
+function Get-PushResults($ctx, $steps) {
+    for ($i = 0; $i -lt $ctx.Leafs.Count; $i++) {
+        $upload = $steps[2 * $i]
+        $publish = $steps[2 * $i + 1]
+        if ((Test-AdbTransferOk $upload) -and $null -ne $publish.ExitCode -and $publish.ExitCode -eq 0 -and
+            $publish.Text -match '(?m)^ADB_MONITOR_PUBLISHED\s*$') { $upload; continue }
+        if ($upload) { Remove-PartialPush $ctx $i }
+        $reason = if ($publish.Text) { $publish.Text } elseif ($upload.ExitCode -ne 0) { $upload.Text } else { T 'NotVerified' }
+        if ($ctx.Directories[$i] -and $upload) { $reason = "$reason $($ctx.Parts[$i])" }
+        @{ ExitCode = -1; Text = $reason }
+    }
+}
+
 function Remove-PartialPush($ctx, [int]$index) {
-    # Only the file that was being copied; a folder may hold older content, so it is left alone.
-    $source = [string]@($ctx.Sources)[$index]
-    $leaf = [string]@($ctx.Leafs)[$index]
-    if (-not $leaf -or -not $source -or -not [IO.File]::Exists($source) -or $leaf -match "[`"'`$``\\]") { return }
-    [void](Start-AdbAsync "rm:$leaf" "-s `"$($ctx.Serial)`" shell `"rm -f '/sdcard/Download/$leaf'`"" 5000 { param($reply, $ctx) })
+    if (-not $ctx.Parts -or $index -lt 0 -or $index -ge $ctx.Parts.Count -or $ctx.Directories[$index]) { return }
+    $part = $ctx.Parts[$index]
+    if ($part -cnotmatch '^/sdcard/Download/\.adb-monitor-[0-9a-f]{32}\.part$') { return }
+    [void](Start-AdbAsync "rm:$part" "-s `"$($ctx.Serial)`" shell `"rm -f '$part'`"" 5000 { param($reply, $ctx) })
 }
 
 function Complete-PushJob($ctx, $results) {
@@ -400,7 +426,7 @@ function Close-AppWindows {
 
 # --- Polling (1.5 s). Runs also while a window is open. ---
 function Invoke-BackgroundPoll {
-    if ($script:UiBusy -or $script:BgPolling -or $script:ExitRequested) { return }
+    if ($script:SessionEnding -or $script:UiBusy -or $script:BgPolling -or $script:ExitRequested) { return }
     $script:BgPolling = $true
     try {
         $steps = @{ Jobs = { Update-BackgroundAdbTasks }; Tools = { Update-ExternalTools }; Tracker = { Update-DeviceTracker }; Crashes = { Update-CrashWatcher }; Updates = { Invoke-ScheduledUpdateCheck } }

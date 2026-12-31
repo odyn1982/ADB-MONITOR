@@ -89,7 +89,9 @@ $steps = @(
     @{ Name = 'panel-shot'; Wait = 1500; Do = { Add-PanelPicture 'panel' } }
     @{ Name = 'panel-menus'; Do = { foreach ($n in 'PanelApps', 'PanelFiles', 'PanelBattery', 'PanelDiagnostics', 'PanelMore') { $m = New-PanelMenu $n; Show-MenuPicture "menu-$n" $m (New-Object Drawing.Point 20, 20); $m.Dispose() } } }
     @{ Name = 'classicmenu'; Do = { $script:ClassicMenu = $true; Show-MenuPicture 'classicmenu' $notify.ContextMenuStrip (New-Object Drawing.Point 20, 20); $script:ClassicMenu = $false } }
-    @{ Name = 'apps'; Stay = 8; Do = { Show-AppManagerDialog } }
+    @{ Name = 'apps'; Stay = 8; Do = {
+        $appItem = New-CommandItem 'appmanager'
+        try { $appItem.PerformClick() } finally { $appItem.Dispose() } } }
     @{ Name = 'settings-general'; Do = { [void](Show-SettingsDialog 0) } }
     @{ Name = 'settings-battery'; Do = { [void](Show-SettingsDialog 1) } }
     @{ Name = 'settings-tools'; Do = { [void](Show-SettingsDialog 2) } }
@@ -141,6 +143,20 @@ function Watch-Smoke {
     $smoke.Seen++
     $stay = $steps[[Math]::Max(0, $smoke.Step)].Stay
     if ($smoke.Seen -lt $(if ($stay) { $stay } else { 3 })) { return }
+    if ($smoke.Name -eq 'apps') {
+        if ($form.Tag.Busy -and $smoke.Seen -lt 60) { return }
+        if (-not $smoke.RetriedApps -and $form.Tag.Apps.Count) {
+            $smoke.RetriedApps = $true
+            $form.Tag.Refresh.PerformClick()
+            if (-not $form.Tag.Busy) { $smoke.Problems.Add('refresh did not start') }
+            Stop-AdbReads
+            if ($form.Tag.Busy -or -not $form.Tag.Refresh.Enabled) { $smoke.Problems.Add('cannot retry after interruption') }
+            $form.Tag.Refresh.PerformClick()
+            $smoke.Seen = 0
+            return
+        }
+        if ($form.Tag.Failed -or -not $form.Tag.Apps.Count -or -not $form.Tag.Refresh.Enabled) { $smoke.Problems.Add('app list missing or refresh disabled') }
+    }
     $smoke.Seen = 0
     if (-not $smoke.Taken[$smoke.Name]) {
         $smoke.Taken[$smoke.Name] = $true

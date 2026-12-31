@@ -46,9 +46,9 @@ function Request-BridgeStatus([bool]$autoStart, [string]$startedKind = '') {
     # Background version for the monitor: after connecting and after an automatic start.
     if (-not $script:ActiveSerial) { return }
     $ctx = @{ Serial = $script:ActiveSerial; Generation = $script:Generation; AutoStart = $autoStart; StartedKind = $startedKind }
-    [void](Start-AdbAsync 'bridge' "-s `"$($ctx.Serial)`" shell `"$($script:BridgeShellCmd)`"" 8000 {
+    if (-not (Start-AdbAsync 'bridge' "-s `"$($ctx.Serial)`" shell `"$($script:BridgeShellCmd)`"" 8000 {
         param($reply, $ctx) Complete-BridgeStatus (ConvertFrom-BridgeText $reply.Output) $ctx
-    } $ctx)
+    } $ctx)) { $script:BridgeRetry = $ctx }
 }
 
 function Complete-BridgeStatus($st, $ctx) {
@@ -215,7 +215,7 @@ function Invoke-BridgeStart([string]$kind, [string]$serial, [bool]$silent) {
             $res = Invoke-Adb "-s `"$serial`" $(Normalize-AdbCommandArgs $fresh)" 12000 $true
         }
     }
-    Wait-UiDelay 1300 (T 'WaitBridge' @($kind))
+    if (-not (Wait-UiDelay 1300 (T 'WaitBridge' @($kind)))) { return $false }
     $st = Get-PrivilegeBridgeStatus $serial
     Update-BridgeStatusText $st
     $ok = Test-BridgeRunning $st $kind

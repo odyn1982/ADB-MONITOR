@@ -59,7 +59,30 @@ function New-SmartPlugCall([string]$type, [string]$plugHost, [string]$entity, [s
         if ($req.Uri -notmatch '^https://') { return @{ Error = (T 'PlugBadConfig') } }
         $headers["Authorization"] = "Bearer $token"
     }
-    return @{ Request = @{ Uri = $req.Uri; Method = $req.Method; Body = $req.Body; Headers = $headers; NoRedirect = $true } }
+    $base = $plugHost.Trim().TrimEnd('/')
+    $stateUri = switch ($type) {
+        'Shelly1'       { "http://$base/relay/0" }
+        'Shelly2'       { "http://$base/rpc/Switch.GetStatus?id=0" }
+        'Tasmota'       { "http://$base/cm?cmnd=Power" }
+        'HomeAssistant' { "$base/api/states/$entity" }
+    }
+    return @{ Request = @{ Uri = $req.Uri; Method = $req.Method; Body = $req.Body; Headers = $headers; NoRedirect = $true }
+              Verify = @{ Uri = $stateUri; Method = 'GET'; Headers = $headers; NoRedirect = $true }
+              Type = $type; Entity = $entity; On = $on }
+}
+
+function Test-PlugState($call, $reply) {
+    if (-not $reply.Success -or -not $reply.Text) { return $false }
+    try { $state = ConvertFrom-Json -InputObject $reply.Text -ErrorAction Stop } catch { return $false }
+    if ($state -is [array] -or $state.error) { return $false }
+    $expected = if ($call.On) { 'on' } else { 'off' }
+    switch ($call.Type) {
+        'Shelly1' { return ($state.ison -is [bool] -and $state.ison -eq $call.On) }
+        'Shelly2' { return ($state.output -is [bool] -and $state.output -eq $call.On) }
+        'Tasmota' { return ($state.POWER -is [string] -and $state.POWER -eq $expected) }
+        'HomeAssistant' { return ($state.entity_id -ceq $call.Entity -and $state.state -eq $expected) }
+    }
+    return $false
 }
 
 function New-ConfiguredPlugCall([bool]$on) {
@@ -72,14 +95,31 @@ function Invoke-SmartPlug([bool]$on) {
     # Waits for the answer: only for user commands and for closing the program.
     $call = New-ConfiguredPlugCall $on
     if ($call.Error) { return @{ Ok = $false; Msg = $call.Error } }
+    if (Test-AsyncPending 'plug*') { return @{ Ok = $false; Msg = (T 'PlugBusy') } }
     $r = Invoke-HttpAndWait $call.Request 5000 (T 'WaitPlug')
-    return @{ Ok = $r.Success; Msg = $(if ($r.Success) { "HTTP $($r.Status)" } else { $r.Error }) }
+    if (-not $r.Success) { return @{ Ok = $false; Msg = $r.Error } }
+    $ok = Test-PlugState $call (Invoke-HttpAndWait $call.Verify 5000 (T 'WaitPlug'))
+    return @{ Ok = $ok; Msg = $(if ($ok) { T 'PlugTestOk' } else { T 'PlugNotVerified' }) }
 }
 
 function Start-SmartPlugAsync([bool]$on, [scriptblock]$onDone, [hashtable]$ctx) {
     $call = New-ConfiguredPlugCall $on
     if ($call.Error) { & $onDone @{ Success = $false; Error = $call.Error; NotSent = $true } $ctx; return }
-    if (-not (Start-HttpAsync 'plug' $call.Request 5000 $onDone $ctx)) { & $onDone @{ Success = $false; Error = (T 'PlugBusy'); NotSent = $true } $ctx }
+    Start-PlugOperation 'plug' $call $onDone $ctx
+}
+
+function Start-PlugOperation([string]$key, $call, [scriptblock]$done, $context) {
+    $request = @{ Key = $key; Call = $call; Done = $done; Data = $context }
+    if ((Test-AsyncPending 'plug*') -or -not (Start-HttpAsync $key $call.Request 5000 {
+        param($reply, $ctx)
+        if (-not $reply.Success) { & $ctx.Done $reply $ctx.Data; return }
+        # The command was delivered. A failed state query must never be treated as NotSent.
+        if (-not (Start-HttpAsync $ctx.Key $ctx.Call.Verify 5000 {
+            param($reply, $ctx)
+            $verified = Test-PlugState $ctx.Call $reply
+            & $ctx.Done @{ Success = $verified; Error = $(if (-not $verified) { T 'PlugNotVerified' }) } $ctx.Data
+        } $ctx)) { & $ctx.Done @{ Success = $false; Error = (T 'PlugNotVerified') } $ctx.Data }
+    } $request)) { & $done @{ Success = $false; Error = (T 'PlugBusy'); NotSent = $true } $context }
 }
 
 $script:PlugTypes = @("None", "Shelly1", "Shelly2", "Tasmota", "HomeAssistant")
@@ -119,13 +159,14 @@ function Start-PlugFormTest($ui, [bool]$on) {
     $ui.Error.ForeColor = (Get-AppTheme).Color.Muted
     $ui.Error.Text = T 'PlugTesting'
     $call = New-SmartPlugCall $v.Type $v.Host $v.Entity $v.Token $on
-    [void](Start-HttpAsync 'plugtest' $call.Request 5000 {
+    if ($call.Error) { $ui.Error.Text = $call.Error; return }
+    Start-PlugOperation 'plugtest' $call {
         param($reply, $ctx)
         if ($ctx.Label.IsDisposed) { return }
         $theme = Get-AppTheme
         $ctx.Label.ForeColor = if ($reply.Success) { $theme.Color.Success } else { $theme.Color.Danger }
         $ctx.Label.Text = T 'PlugTestResult' @($(if ($reply.Success) { T 'PlugTestOk' } else { $reply.Error }))
-    } @{ Label = $ui.Error })
+    } @{ Label = $ui.Error }
 }
 
 function New-SmartPlugForm {

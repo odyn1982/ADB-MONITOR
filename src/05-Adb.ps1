@@ -5,7 +5,7 @@ function Select-ExeManual([string]$title, [string]$filter, [string]$configFile) 
     $dlg.Filter = $filter
     try {
         if ((Invoke-InDialog { $dlg.ShowDialog() }) -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
-        Save-ToolPath $dlg.FileName $configFile
+        if ($configFile) { Save-ToolPath $dlg.FileName $configFile }
         return $dlg.FileName
     } finally { $dlg.Dispose() }
 }
@@ -162,7 +162,7 @@ function Wait-UiOperation($operation, [int]$timeoutMs, [string]$name = '', [swit
 }
 
 function Wait-UiDelay([int]$ms, [string]$name = '') {
-    [void](Wait-UiOperation ([Threading.Tasks.Task]::Delay($ms)) ($ms + 2000) $name)
+    return (Wait-UiOperation ([Threading.Tasks.Task]::Delay($ms)) ($ms + 2000) $name)
 }
 
 function Invoke-NamedOperation([string]$name, [scriptblock]$action) {
@@ -198,7 +198,11 @@ function Invoke-AdbUtf8([string]$arguments, [int]$timeoutMs = 15000) {
         $outTask = $p.StandardOutput.ReadToEndAsync()
         $errTask = $p.StandardError.ReadToEndAsync()
         if (Wait-UiOperation $p $timeoutMs -Process) {
-            return (New-AdbReply ($p.ExitCode -eq 0) (Get-TaskText $outTask) (Get-TaskText $errTask))
+            $stdout = Get-TaskText $outTask
+            if ($script:UiCancelled) { return (New-AdbReply $false '' (T 'OperationStopped') $false $true) }
+            $stderr = Get-TaskText $errTask
+            if ($script:UiCancelled) { return (New-AdbReply $false '' (T 'OperationStopped') $false $true) }
+            return (New-AdbReply ($p.ExitCode -eq 0) $stdout $stderr)
         }
         $cancelled = $script:UiCancelled
         try { $p.Kill() } catch { Write-AppLog 'Stop adb' $_ }
@@ -291,6 +295,7 @@ function Stop-AllBackgroundAdbTasks {
         foreach ($f in @($task.OutFile, $task.ErrFile)) {
             if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
         }
+        if ($task.Kind -eq 'push' -and $task.Ctx.Parts) { Write-AppLog "Stopped during temporary upload to $($task.Ctx.Serial)" }
         # Interrupted pulls: drop partial local files (the phone copy of a recording is kept)
         $partials = @()
         if ($task.Kind -eq "recpull") { $partials = @($task.Ctx.Local) }
@@ -330,6 +335,11 @@ function Update-BackgroundAdbTasks {
         $task.Proc = $null
         $task.Index++
         $stepFailed = $task.Cancelled -or -not $p -or ($task.StopOnError -and ($null -eq $exitCode -or $exitCode -ne 0))
+        if ($task.Kind -eq 'push' -and $task.Ctx.Parts) {
+            $last = $task.Results[$task.Results.Count - 1]
+            if ($task.Index % 2 -eq 1) { $stepFailed = $stepFailed -or -not (Test-AdbTransferOk $last) }
+            else { $stepFailed = $stepFailed -or $last.Text -notmatch '(?m)^ADB_MONITOR_PUBLISHED\s*$' }
+        }
         # Every step names its phone, so the work goes on while that phone is connected, active or not.
         if ($task.Index -lt $task.ArgList.Count -and $task.Ctx.Serial -and @($script:ConnectedDevices | ForEach-Object { $_.Serial }) -cnotcontains $task.Ctx.Serial) {
             $stepFailed = $true

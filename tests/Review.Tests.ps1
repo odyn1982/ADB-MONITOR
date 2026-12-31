@@ -168,11 +168,11 @@ Describe 'Phone, ADB and running work' {
         $script:ActiveSerial | Should -Be 'LAB0001'
     }
     It 'the same phone on a cable replaces its Wi-Fi entry, but not during a job' {
-        Set-TestPhone '192.168.1.20:5555' 'Lab Phone' 'Wi-Fi'
-        $list = "LAB0001 device model:Lab_Phone`n192.168.1.20:5555 device model:Lab_Phone"
+        Set-TestPhone 'adb-LAB0001-a1b2._adb-tls-connect._tcp' 'Lab Phone' 'Wi-Fi'
+        $list = "LAB0001 device model:Lab_Phone`nadb-LAB0001-a1b2._adb-tls-connect._tcp device model:Lab_Phone"
         $script:PendingDrops.Enqueue(@{ Files = @('a') })
         Update-AdbStatus $false $list
-        $script:ActiveSerial | Should -Be '192.168.1.20:5555'
+        $script:ActiveSerial | Should -Be 'adb-LAB0001-a1b2._adb-tls-connect._tcp'
         $script:PendingDrops.Clear()
         Update-AdbStatus $false $list
         $script:ActiveSerial | Should -Be 'LAB0001'
@@ -221,7 +221,8 @@ Describe 'Phone, ADB and running work' {
         $script:ScreenRecProcess = 'running'
         $script:Replies["rec:/sdcard/Download/r.mp4"] = New-AdbReply $true '' ''
         Stop-ScreenRecord $true
-        (Get-CallKeys)[-1] | Should -BeLike 'rec:*'
+        @(Get-CallKeys)[-1] | Should -BeLike 'rec:*:pull'
+        @(Get-CallKeys) | Should -Not -Contain 'rec:/sdcard/Download/r.mp4'
     }
     It 'closing the waiting window with the X counts as "stopped", not as a missing answer' {
         function Show-AppDialog { return 'Cancel' }
@@ -285,9 +286,17 @@ Describe 'Files, packages and logs' {
     }
     It 'two files with the same name do not replace each other on the phone, and the question names the risk' {
         function Start-AdbChain($kind, $argList, $ctx) { $script:Leafs = $ctx.Leafs; $script:PushArgs = $argList }
-        Push-FilesToPhone @('C:\a\photo.jpg', 'C:\b\Photo.jpg', 'C:\c\other.txt')
+        $files = foreach ($dir in 'a','b','c') {
+            $where = New-Item -ItemType Directory -Path (Join-Path $TestDrive $dir)
+            $name = switch ($dir) { a {'photo.jpg'} b {'Photo.jpg'} c {'other.txt'} }
+            $file = Join-Path $where.FullName $name
+            [IO.File]::WriteAllText($file,'test')
+            $file
+        }
+        Push-FilesToPhone $files
         $script:Leafs | Should -Be @('photo.jpg', 'Photo (2).jpg', 'other.txt')
-        $script:PushArgs[1] | Should -Match 'Download/Photo \(2\)\.jpg'
+        $script:PushArgs[2] | Should -Match 'Download/\.adb-monitor-[0-9a-f]{32}\.part'
+        $script:PushArgs[3] | Should -Match 'Download/Photo \(2\)\.jpg'
         T 'ConfirmCopy' @(1, 'x') | Should -Match 'replaced'
     }
     It 'a recording that had to be cut short is not called fine' {

@@ -87,15 +87,14 @@ Describe 'Stopping work and closing the program (PRODUCT-002)' {
         Request-AppExit
         $script:closed | Should -BeTrue
     }
-    It 'a cancelled copy removes only the unfinished file on the phone' {
+    It 'never deletes an unowned destination on cancellation' {
         . $script:FakeCalls
         $source = Join-Path ([string]$TestDrive) 'b.bin'
         Set-Content $source 'x'
         Complete-AdbChain @{ Kind = 'push'; Cancelled = $true; ArgList = @('1', '2', '3'); Index = 2; Results = @(@{ ExitCode = 0; Text = '1 file pushed' }, @{ ExitCode = -1; Text = '' })
             Ctx = @{ Serial = 'LAB0001'; Leafs = @('a.bin', 'b.bin', 'c.bin'); Sources = @($source, $source, $source) } }
         $removed = @($script:Calls | Where-Object { $_.Args -match 'rm -f' })
-        $removed.Count | Should -Be 1
-        $removed[0].Args | Should -Match "Download/b\.bin'"
+        $removed.Count | Should -Be 0
     }
 }
 

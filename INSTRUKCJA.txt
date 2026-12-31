@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR 3.0.0 - INSTRUKCJA (PL)
+  ADB MONITOR 3.0.1 - INSTRUKCJA (PL)
 ====================================================================
 
 1. CO TO JEST
@@ -17,6 +17,8 @@ uprawnień administratora. Interfejs jest po polsku i po angielsku.
 --------------------------------------------------------------------
   1. Rozpakuj CAŁY plik ZIP i uruchom Install_ADB_Monitor.bat.
      Instalator pobierze adb.exe od Google, jeśli nie ma go na komputerze.
+   Instalator sprawdza SHA-256 pakietu Platform Tools 37.0.4 dla Windows.
+   Możesz wskazać działający adb.exe bez pobierania pakietu.
   2. W telefonie włącz „Debugowanie USB”:
      Ustawienia -> Informacje o telefonie -> 7 razy „Numer kompilacji”,
      potem Ustawienia -> Opcje programisty -> Debugowanie USB.
@@ -87,8 +89,16 @@ Wi-Fi
   * „Połącz przez Wi-Fi…” szuka telefonów w sieci. Telefon podłączony kablem
     możesz przenieść na Wi-Fi jednym przyciskiem, a na Androidzie 11+
     sparować bez kabla kodem z Opcji programisty.
-  * Po pracy wybierz „Rozłącz połączenia Wi-Fi”. Program przełącza wtedy
-    telefon z powrotem na USB, aby port 5555 nie został otwarty w sieci.
+* Korzystaj z portu 5555 tylko w zaufanej sieci. Po pracy wybierz
+  „Rozłącz połączenia Wi-Fi”. Program próbuje przywrócić USB na telefonie,
+  na którym włączył ten port. Gdy nie potwierdzi powrotu, podłącz ten
+  telefon kablem i sprawdź ustawienia debugowania. Parowanie z kodem
+  na Androidzie 11+ działa niezależnie.
+
+Wybór telefonu
+* W ustawieniach możesz zapamiętać ręcznie wybrany telefon USB. Funkcja
+  jest domyślnie wyłączona. Zapisuje numer seryjny w ustawieniach.
+  Automatyczny wybór kasuje zapamiętany numer.
 
 Instalacja aplikacji
   * Obsługiwane pliki: APK, zestawy split APK, APKS, XAPK, APKM (z danymi
@@ -167,6 +177,18 @@ Ustawienia      %LOCALAPPDATA%\ADB Monitor
 Wyniki          Pulpit: zrzuty i nagrania, ADB_Logi, ADB_APK
                 (folder zmienisz w Ustawieniach)
 
+Gdy wybrany folder jest niedostępny, przywróć do niego dostęp lub zmień
+go w ustawieniach. Program nie przeniesie wyników na Pulpit bez zgody.
+Kopiowanie na telefon używa pliku tymczasowego. Po przerwaniu sprawdź
+folder Download pod kątem pozostałości .adb-monitor-*.part. Katalogi
+o tej samej nazwie nie są łączone.
+
+Instalator i aktualizator sprawdzają pliki wydania. W wydaniu bez podpisu
+sumy wykrywają zmiany plików, ale nie potwierdzają tożsamości wydawcy.
+Po przerwaniu instalacji zachowaj wskazane kopie i plik rollback.txt.
+Jeśli dwa zapisy charging-recovery.json dotyczą tego samego telefonu
+i różnią się, zachowaj oba i sprawdź stan ładowania przed ponowieniem.
+
 Wersja przenośna: zaznacz ją w instalatorze i wybierz folder, np. na
 pendrive'ie. Program, ustawienia i narzędzia zostają wtedy w jednym
 folderze, a w Windows nie powstają skróty ani wpisy. Uruchamiaj ją plikiem
@@ -174,7 +196,7 @@ Start_ADB_Monitor.bat.
 
 Aktualizacja: Ustawienia -> Aktualizacje -> „Sprawdź teraz” albo uruchom
 instalator nowej wersji. Pobrany plik jest sprawdzany sumą SHA-256. Ustawienia
-zostają. Przy pierwszym uruchomieniu 3.0.0 ustawienia z wersji 2.x są
+zostają. Przy pierwszym uruchomieniu 3.x ustawienia z wersji 2.x są
 kopiowane do nowego folderu.
 
 Usunięcie: Ustawienia Windows -> Aplikacje -> ADB Monitor. Deinstalator pyta,

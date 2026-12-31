@@ -17,7 +17,7 @@ BeforeAll {
         return ($parts -join "`n")
     }
     $script:Lang = 'EN'
-    . ([scriptblock]::Create((Get-BatPart 'Install_ADB_Monitor.bat' @('L', 'Assert-ToolsIdle', 'Stop-OwnAdb', 'Get-SettingsDir', 'Save-InstallerSettings', 'Get-InitialShortcuts', 'Save-ToolPathFile', 'Get-SavedToolPath'))))
+    . ([scriptblock]::Create((Get-BatPart 'Install_ADB_Monitor.bat' @('L', 'Assert-ToolsIdle', 'Stop-OwnAdb', 'Get-SettingsDir', 'Merge-RecoveryNotes', 'Backup-InstallFile', 'Undo-InstallFiles', 'Test-InstallPayload', 'Save-InstallerSettings', 'Get-InitialShortcuts', 'Save-ToolPathFile', 'Get-SavedToolPath'))))
     . ([scriptblock]::Create((Get-BatPart 'Uninstall_ADB_Monitor.bat' @('Remove-OwnFiles', 'Remove-EmptyFolder', 'Remove-Shortcuts', 'Select-UninstallDir'))))
     function New-LabFolder { (New-Item -ItemType Directory -Path (Join-Path ([string]$TestDrive) ([guid]::NewGuid().ToString('N')))).FullName }
     function Set-LabFile([string]$path, [string]$text = 'x') { [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path)); [IO.File]::WriteAllText($path, $text) }
@@ -200,5 +200,54 @@ Describe 'The program''s own ADB (TECH-007)' {
     It 'without a running ADB there is no question' {
         Stop-OwnAdb (Join-Path (New-LabFolder) 'tools\adb\adb.exe')
         $script:asked | Should -Be 0
+    }
+}
+
+Describe 'Transactional installation and migration' {
+    It 'merges different phones even when both configurations exist' {
+        $old = New-LabFolder
+        $new = New-LabFolder
+        foreach ($d in $old, $new) { Set-LabFile (Join-Path $d 'adb_monitor_config.txt') 'Language=EN' }
+        $from = Join-Path $old 'charging-recovery.json'
+        $to = Join-Path $new 'charging-recovery.json'
+        Set-LabFile $from '[{"Serial":"A","Kind":"root"}]'
+        Set-LabFile $to '[{"Serial":"B","Kind":"plug"}]'
+        Save-InstallerSettings $old $new 'PL'
+        [IO.File]::Exists($from) | Should -BeFalse
+        $entries = ConvertFrom-Json ([IO.File]::ReadAllText($to))
+        ($entries.Serial | Sort-Object) -join ',' | Should -Be 'A,B'
+    }
+    It 'keeps both original records when a device has conflicting recovery instructions' {
+        $old = New-LabFolder
+        $new = New-LabFolder
+        $from = Join-Path $old 'charging-recovery.json'
+        $to = Join-Path $new 'charging-recovery.json'
+        Set-LabFile $from '[{"Serial":"A","Kind":"root"}]'
+        Set-LabFile $to '[{"Serial":"A","Kind":"plug"}]'
+        { Merge-RecoveryNotes $old $new } | Should -Throw
+        [IO.File]::ReadAllText($from) | Should -Match 'root'
+        [IO.File]::ReadAllText($to) | Should -Match 'plug'
+    }
+    It 'rolls back new and replaced files once per path' {
+        $script:InstallJournal = @{}
+        $script:InstallWork = New-LabFolder
+        $dir = New-LabFolder
+        $existing = Join-Path $dir 'app'
+        $added = Join-Path $dir 'new'
+        Set-LabFile $existing 'before'
+        Backup-InstallFile $existing
+        Backup-InstallFile $added
+        Set-LabFile $existing 'after'
+        Backup-InstallFile $existing
+        Set-LabFile $added 'added'
+        @(Undo-InstallFiles).Count | Should -Be 0
+        [IO.File]::ReadAllText($existing) | Should -Be 'before'
+        [IO.File]::Exists($added) | Should -BeFalse
+    }
+    It 'checks the actual script and rejects a different release before copying' {
+        $file = Join-Path $script:RepoRoot 'adb_monitor.ps1'
+        $version = [regex]::Match([IO.File]::ReadAllText($file), 'AppVersion\s*=\s*"([\d.]+)"').Groups[1].Value
+        Test-InstallPayload $file $TestDrive $version | Should -BeTrue
+        Test-InstallPayload $file $TestDrive '0.1.0' | Should -BeFalse
     }
 }

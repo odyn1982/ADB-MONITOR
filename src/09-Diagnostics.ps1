@@ -33,7 +33,7 @@ function Save-ChosenLog($ui) {
     $serial = Get-RequiredSerial (T 'AppLogTitle')
     if (-not $serial) { return }
     if ($pkg -notmatch '^[A-Za-z0-9_.]+$') { Show-AppMessage (T 'DiagBadPackage') (T 'DiagWindowTitle'); return }
-    Save-AppLogcat $serial $pkg
+    Save-AppLogcat $serial $pkg ($ui.Range.SelectedIndex -eq 0)
 }
 
 function Request-UserPackages($ui) {

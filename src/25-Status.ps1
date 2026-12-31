@@ -147,7 +147,9 @@ function Select-MonitorDevice([object[]]$devices) {
         return ($devices | Where-Object { $_.Serial -ceq $script:DialogSerial } | Select-Object -First 1)
     }
     if ($script:PreferredSerial) {
-        return ($devices | Where-Object { $_.Serial -ceq $script:PreferredSerial } | Select-Object -First 1)
+        $choices = @($devices | Where-Object { $_.Serial -ceq $script:PreferredSerial })
+        if ($choices.Count -eq 1) { $script:ReselectPhone = $false; return $choices[0] }
+        return $null
     }
     $current = $devices | Where-Object { $_.Serial -ceq $script:ActiveSerial } | Select-Object -First 1
     if ($current -and -not $script:ReselectPhone) {
@@ -165,10 +167,8 @@ function Select-MonitorDevice([object[]]$devices) {
 }
 
 function Test-SamePhone($cable, $wifi) {
-    # An mDNS entry contains the serial number; for a plain address only the model can be compared.
-    $key = Get-PhoneKey $wifi.Serial
-    if ($wifi.Serial -like 'adb-*') { return ($key -ceq $cable.Serial) }
-    return ($cable.Model -eq $wifi.Model)
+    # A model or IP address is not proof of identity.
+    return ($wifi.Serial -match '^adb-.+\._adb-tls-connect\._tcp\.?$' -and (Get-PhoneKey $wifi.Serial) -ceq $cable.Serial)
 }
 
 function Clear-ActiveDevice {
@@ -200,6 +200,7 @@ function Set-ActiveDevice($device) {
     $script:ActiveModel = if ($device) { $device.Model } else { T "DefaultPhone" }
     if ($newSerial -ceq $script:ActiveSerial) { return }
     $script:ActiveSerial = $newSerial
+    $script:BridgeRetry = $null
     $script:Generation++
     # A cut-off phone keeps its hardware setting until it is reset, so reconnecting it must resume sooner.
     $script:ChargeCutoffReconnect = $true
@@ -222,6 +223,11 @@ function Update-DeviceReads([bool]$force) {
     if ($script:CapsSerial -cne $script:ActiveSerial) {
         $script:CapsSerial = $script:ActiveSerial
         Request-DeviceCapabilities
+    }
+    if ($script:BridgeRetry -and -not (Test-AsyncPending 'bridge')) {
+        $retry = $script:BridgeRetry
+        $script:BridgeRetry = $null
+        if (Test-CallTarget $retry) { Request-BridgeStatus $retry.AutoStart $retry.StartedKind }
     }
     $interval = if ($script:BatteryIsCharging) { 15 } else { 30 }
     if ($force -or ((Get-Date) - $script:LastBatteryCheck).TotalSeconds -ge $interval) { Request-BatteryRead }

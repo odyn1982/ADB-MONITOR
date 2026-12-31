@@ -18,7 +18,7 @@ function New-ToolStartInfo([string]$exe, [string]$arguments, [string]$workDir = 
 }
 
 function Invoke-ToolCapture([string]$exe, [string]$arguments, [int]$timeoutMs = 15000, [string]$workDir = "") {
-    $res = @{ ExitCode = $null; Text = ""; TimedOut = $false }
+    $res = @{ ExitCode = $null; Text = ""; TimedOut = $false; Cancelled = $false }
     $p = $null
     try {
         $p = [System.Diagnostics.Process]::Start((New-ToolStartInfo $exe $arguments $workDir))
@@ -26,7 +26,8 @@ function Invoke-ToolCapture([string]$exe, [string]$arguments, [int]$timeoutMs = 
         $errTask = $p.StandardError.ReadToEndAsync()
         if (Wait-UiOperation $p $timeoutMs -Process) { $res.ExitCode = $p.ExitCode }
         else {
-            $res.TimedOut = $true
+            $res.Cancelled = $script:UiCancelled
+            $res.TimedOut = -not $res.Cancelled
             try { $p.Kill() } catch { Write-AppLog "Stop $exe" $_ }
         }
         $res.Text = ((Get-TaskText $outTask 2000) + "`n" + (Get-TaskText $errTask 1000)).Trim()
@@ -43,8 +44,57 @@ function Start-HiddenTool([string]$exe, [string]$arguments, [string]$workDir = "
 
 function Stop-ToolProcess($p) {
     if (-not $p) { return }
-    try { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(3000) | Out-Null } } catch { Write-AppLog 'Stop program' $_ }
+    try { if (-not $p.HasExited) { $p.Kill(); if (-not $script:SessionEnding) { [void]$p.WaitForExit(3000) } } } catch { Write-AppLog 'Stop program' $_ }
     $p.Dispose()
+}
+
+# Drain both streams continuously without keeping hours of diagnostic output in memory.
+# A job object is used only for converters. Never attach a shared adb server to this job.
+function Initialize-ToolRuntime {
+    if ('AdbMonitor.ToolRuntime' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.Threading.Tasks;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace AdbMonitor {
+    public static class ToolRuntime {
+        public static async Task<string> Drain(StreamReader reader) {
+            var tail = new StringBuilder(32768);
+            var buffer = new char[4096];
+            try {
+                int n;
+                while ((n = await reader.ReadAsync(buffer,0,buffer.Length).ConfigureAwait(false)) > 0) {
+                    tail.Append(buffer,0,n);
+                    if (tail.Length > 32768) tail.Remove(0,tail.Length - 32768);
+                }
+            } catch (IOException) {} catch (ObjectDisposedException) {}
+            return tail.ToString();
+        }
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+        static extern SafeFileHandle CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll")]
+        static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+        [DllImport("kernel32.dll")]
+        static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+        public static SafeFileHandle Own(IntPtr process) {
+            var job = CreateJobObject(IntPtr.Zero, null);
+            if (!job.IsInvalid && AssignProcessToJobObject(job, process)) return job;
+            job.Dispose();
+            return null;
+        }
+        public static void Finish(SafeFileHandle job) {
+            if (job != null && !job.IsClosed) { TerminateJobObject(job,1); job.Dispose(); }
+        }
+    }
+}
+'@
+}
+
+function Stop-OwnedChildren($run) {
+    if ($run.Job) { [AdbMonitor.ToolRuntime]::Finish($run.Job); $run.Job = $null }
 }
 
 # A run is watched until it ends, so the user always learns the result or the reason of a failure.
@@ -55,16 +105,19 @@ function Start-ToolRun([string]$kind, [string]$exe, [string]$arguments, [hashtab
         HasWindow = $false; Started = Get-Date; Cancelled = $false; Killed = $false; KillAt = $null; ExitCode = $null; ErrText = ''
     }
     foreach ($k in $info.Keys) { $run[$k] = $info[$k] }
+    Initialize-ToolRuntime
     $run.Proc = [System.Diagnostics.Process]::Start((New-ToolStartInfo $exe $arguments))
-    # Both streams are read all the time: a full buffer would stop the program.
-    $run.Out = $run.Proc.StandardOutput.ReadToEndAsync()
-    $run.Err = $run.Proc.StandardError.ReadToEndAsync()
+    try {
+        if ($kind -eq 'convert' -and -not $run.Proc.HasExited) { $run.Job = [AdbMonitor.ToolRuntime]::Own($run.Proc.Handle) }
+        $run.Out = [AdbMonitor.ToolRuntime]::Drain($run.Proc.StandardOutput)
+        $run.Err = [AdbMonitor.ToolRuntime]::Drain($run.Proc.StandardError)
+    } catch { Stop-OwnedChildren $run; Stop-ToolProcess $run.Proc; throw }
     $script:ToolRuns.Add($run)
     return $run
 }
 
 function Get-FinishedText($task) {
-    try { if ($task.Wait(500)) { return [string]$task.Result } } catch { Write-AppLog 'Read program output' $_ }
+    try { if ($task.IsCompleted) { return [string]$task.Result } } catch { Write-AppLog 'Read program output' $_ }
     return ''
 }
 
@@ -78,6 +131,7 @@ function Stop-ToolRun($run) {
     $run.Cancelled = $true
     try {
         if ($run.HasWindow -and $run.Proc.CloseMainWindow()) { $run.KillAt = (Get-Date).AddSeconds($(if ($run.Kind -eq 'scrcpyrec') { 10 } else { 3 })) }
+        elseif ($run.Job) { Stop-OwnedChildren $run }
         else { $run.Proc.Kill() }
     } catch { Write-AppLog 'Stop program' $_ }
 }
@@ -88,26 +142,37 @@ function Update-ToolRuns {
             if ($run.KillAt -and (Get-Date) -ge $run.KillAt) { $run.KillAt = $null; $run.Killed = $true; try { $run.Proc.Kill() } catch { Write-AppLog 'Stop program' $_ } }
             continue
         }
+        Stop-OwnedChildren $run
+        if (-not $run.Err.IsCompleted -or -not $run.Out.IsCompleted) {
+            if (-not $run.DrainUntil) { $run.DrainUntil = (Get-Date).AddSeconds(2) }
+            if ((Get-Date) -lt $run.DrainUntil) { continue }
+        }
         [void]$script:ToolRuns.Remove($run)
         $run.ExitCode = $run.Proc.ExitCode
         $run.ErrText = Get-FinishedText $run.Err
         $run.OutText = Get-FinishedText $run.Out
         $run.Proc.Dispose()
-        switch ($run.Kind) {
+        $previous = $script:JobSerial
+        $script:JobSerial = $run.Serial
+        try {
+            switch ($run.Kind) {
             'mirror'    { Complete-MirrorRun $run }
             'scrcpyrec' { Complete-ScrcpyRecording $run }
             'convert'   { Complete-Conversion $run }
             'bugreport' { Complete-Bugreport $run }
-        }
+            }
+        } finally { $script:JobSerial = $previous }
     }
 }
 
 function Stop-AllToolRuns {
     # On exit. Recordings are kept; unfinished conversions and reports are deleted.
     foreach ($run in $script:ToolRuns.ToArray()) {
+        # A plain mirror was launched for independent interactive use. Leave its window open.
         if ($run.Kind -eq 'mirror') { $run.Proc.Dispose(); continue }
         Stop-ToolRun $run
         if ($run.KillAt) { [void]$run.Proc.WaitForExit([Math]::Max(0, [int]($run.KillAt - (Get-Date)).TotalMilliseconds)) }
+        Stop-OwnedChildren $run
         Stop-ToolProcess $run.Proc
         if ($run.Kind -in 'convert', 'bugreport') { Remove-FileQuiet @($run.File) }
     }

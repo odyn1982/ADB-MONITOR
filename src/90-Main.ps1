@@ -40,9 +40,18 @@ try {
     foreach ($t in $timer, $script:BgTimer, $script:AsyncTimer) { $t.Start() }
     Invoke-DeviceProbe
     if ($UpdateReady -match '^Local\\ADBMonitorReady_[a-f0-9]{32}$') {
-        # Tells the update helper that the new version really works.
-        $signal = [Threading.EventWaitHandle]::OpenExisting($UpdateReady)
-        try { [void]$signal.Set() } finally { $signal.Dispose() }
+        # Only a dispatched callback can confirm that Windows is processing events.
+        Start-DelayedCall 'update-ready' 100 {
+            try {
+                Initialize-Panel
+                Update-MenuItems $notify.ContextMenuStrip $script:TrayLayout $false
+                if ($script:PanelForm.IsDisposed -or -not $notify.ContextMenuStrip.Items.Count) { throw 'Startup check failed' }
+                $signal = [Threading.EventWaitHandle]::OpenExisting($UpdateReady)
+                try { [void]$signal.Set() } finally { $signal.Dispose() }
+            } catch { Write-AppLog 'Update startup' $_; [Windows.Forms.Application]::Exit() }
+        }
+    } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.adb-monitor-update')) {
+        Show-Balloon 'ADB Monitor' (T 'UpdateInterrupted') ([Windows.Forms.ToolTipIcon]::Warning)
     }
     [void](Start-DelayedCall 'start-notices' 1500 { Initialize-Panel; Show-StartNotices })
     [System.Windows.Forms.Application]::Run()
@@ -57,6 +66,7 @@ try {
     $notify.Visible = $false
     foreach ($item in $timer, $script:BgTimer, $script:AsyncTimer, $notify.ContextMenuStrip, $notify) { if ($item) { try { $item.Dispose() } catch { Write-AppLog 'Cleanup' $_ } } }
     foreach ($icon in $script:TrayIcons.Values) { $icon.Dispose() }
+    if ($script:AppWindowIcon) { $script:AppWindowIcon.Dispose() }
     Remove-AppTheme
     try { $mutex.ReleaseMutex() } catch { Write-AppLog 'Mutex' $_ }
     $mutex.Dispose()

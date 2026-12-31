@@ -116,23 +116,29 @@ function Toggle-LiveLogcat {
     $serial = Get-RequiredSerial (T "LiveLogTitle")
     if (-not $serial) { return }
     try {
-        $id = [guid]::NewGuid().ToString('N')
-        $raw = Join-Path $env:TEMP "adb_monitor_logcat_$id.raw"
-        $err = Join-Path $env:TEMP "adb_monitor_logcat_$id.err"
-        $final = Get-LogFilePath 'Logcat_Live'
-        $header = Get-DeviceLogHeader $serial (T "LiveLogHdr")
-        # The log buffer on the phone is not cleared: other tools may still need it.
-        $script:LogcatProcess    = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" logcat -T 1 -v threadtime" -RedirectStandardOutput $raw -RedirectStandardError $err -WindowStyle Hidden -PassThru
-        $script:LogcatRawFile    = $raw
-        $script:LogcatErrFile    = $err
-        $script:LogcatFinalFile  = $final
-        $script:LogcatHeaderText = $header
-        $script:LogcatStarted    = Get-Date
+        $header = Get-DeviceLogHeader $serial (T 'LiveLogHdr')
+        if ($serial -cne $script:ActiveSerial -or $script:UiCancelled) { return }
+        Start-LiveSegment $serial $header
         Show-Balloon (T "LiveLogStartedTitle") (T "LiveLogStartedBody") ([System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
         Write-AppLog 'Live log' $_
         Show-Balloon (T "LiveLogErrTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
     }
+}
+
+function Start-LiveSegment([string]$serial, [string]$header) {
+    $id = [guid]::NewGuid().ToString('N')
+    $final = Get-LogFilePath "Logcat_Live_$($id.Substring(0,8))"
+    $raw = "$final.raw"
+    $err = "$final.err"
+    [IO.File]::WriteAllText("$raw.info", $header)
+    $script:LogcatSerial = $serial
+    $script:LogcatProcess    = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" logcat -T 1 -v threadtime" -RedirectStandardOutput $raw -RedirectStandardError $err -WindowStyle Hidden -PassThru
+    $script:LogcatRawFile    = $raw
+    $script:LogcatErrFile    = $err
+    $script:LogcatFinalFile  = $final
+    $script:LogcatHeaderText = $header
+    $script:LogcatStarted    = Get-Date
 }
 
 function Join-LogFile([string]$rawFile, [string]$headerText, [string]$finalFile) {
@@ -152,25 +158,42 @@ function Join-LogFile([string]$rawFile, [string]$headerText, [string]$finalFile)
     } finally { Remove-FileQuiet @($part) }
 }
 
-function Stop-LiveLogcat([bool]$autoStopped = $false) {
-    $raw = $script:LogcatRawFile
-    $final = $script:LogcatFinalFile
+function Complete-LiveSegment($ctx, [bool]$saved) {
+    if (-not $saved -or -not [IO.File]::Exists($ctx.Final)) {
+        Complete-Job (T 'LiveLogSaveErrTitle') (T 'RecoveryLog' @($ctx.Raw)) 'error' $ctx.Raw $ctx.Serial
+        return
+    }
+    Remove-FileQuiet @($ctx.Raw, "$($ctx.Raw).info")
+    $body = @((Split-Path $ctx.Final -Leaf), (Format-FileSize ([IO.FileInfo]::new($ctx.Final).Length)), (Split-Path (Split-Path $ctx.Final -Parent) -Leaf))
+    if ($ctx.Rotate) { Add-JobResult (T 'LogcatSavedBody' $body) 'ok' $ctx.Final $ctx.Serial; return }
+    if ($ctx.Auto) { Complete-Job (T 'LiveLogStoppedTitle') (T 'LiveLogStoppedBody' $body) 'warn' $ctx.Final $ctx.Serial; return }
+    Complete-Job (T 'LiveLogSavedTitle') (T 'LogcatSavedBody' $body) 'ok' $ctx.Final $ctx.Serial
+    Show-SavedLogInExplorer $ctx.Final
+}
+
+function Stop-LiveLogcat([bool]$autoStopped = $false, [bool]$rotate = $false) {
+    $ctx = @{ Raw = $script:LogcatRawFile; Final = $script:LogcatFinalFile; Header = $script:LogcatHeaderText
+              Serial = $script:LogcatSerial; Auto = $autoStopped; Rotate = $rotate; Failure = (T 'NotVerified') }
     $errFile = $script:LogcatErrFile
-    $header = $script:LogcatHeaderText
     Stop-ToolProcess $script:LogcatProcess
-    foreach ($name in 'Process', 'RawFile', 'ErrFile', 'FinalFile', 'HeaderText', 'Started') { Set-Variable -Name "Logcat$name" -Value $null -Scope Script }
-    try {
-        Join-LogFile $raw $header $final
-        Remove-FileQuiet @($raw)
-        $body = @((Split-Path $final -Leaf), (Format-FileSize ([IO.FileInfo]::new($final).Length)), (Split-Path (Split-Path $final -Parent) -Leaf))
-        if ($autoStopped) { Complete-Job (T "LiveLogStoppedTitle") (T "LiveLogStoppedBody" $body) 'warn' $final; return }
-        Complete-Job (T "LiveLogSavedTitle") (T "LogcatSavedBody" $body) 'ok' $final
-        Show-SavedLogInExplorer $final
-    } catch {
-        # The only copy of the data stays in the temporary folder.
-        Write-AppLog "Live log retained: $raw" $_
-        Complete-Job (T "LiveLogSaveErrTitle") (T "RecoveryLog" @($raw)) 'error' $raw
-    } finally { Remove-FileQuiet @($errFile) }
+    foreach ($name in 'Process','RawFile','ErrFile','FinalFile','HeaderText','Started','Serial') { Set-Variable -Name "Logcat$name" -Value $null -Scope Script }
+    Remove-FileQuiet @($errFile)
+    if ($script:SessionEnding -or $script:ExitRequested) {
+        # The raw log and its header already live together in the selected results directory.
+        Write-AppLog "Live log retained: $($ctx.Raw)"
+        return
+    }
+    if (-not $ctx.Final -or -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($ctx.Final))) {
+        Complete-LiveSegment $ctx $false
+        return
+    }
+    $code = 'param($data) function T { $data.Failure } function Remove-FileQuiet($paths) { foreach ($p in $paths) { [IO.File]::Delete($p) } } ' +
+        'function Join-LogFile {' + (Get-Item function:Join-LogFile).Definition + '}; Join-LogFile $data.Raw $data.Header $data.Final; "saved"'
+    if (-not (Start-ScriptAsync "log-save:$($ctx.Raw)" $code 120000 {
+        param($reply, $ctx)
+        Complete-LiveSegment $ctx ($reply.Success -and $reply.Items -contains 'saved')
+    } $ctx $ctx)) { Complete-LiveSegment $ctx $false }
+    if ($rotate -and $script:ActiveSerial -ceq $ctx.Serial) { Start-LiveSegment $ctx.Serial $ctx.Header }
 }
 
 # --- Kernel log and the full bug report ---
@@ -230,6 +253,10 @@ function Complete-Bugreport($run) {
 function Check-BackgroundLogs {
     # Live log and phone recording may end by themselves (phone unplugged, time limit).
     if ($script:LogcatProcess -and $script:LogcatProcess.HasExited) { Stop-LiveLogcat $true }
+    elseif ($script:LogcatProcess -and $script:LogcatRawFile -and [IO.File]::Exists($script:LogcatRawFile) -and
+            [IO.FileInfo]::new($script:LogcatRawFile).Length -ge 64MB -and -not (Test-AsyncPending 'log-save:*')) {
+        Stop-LiveLogcat $false $true
+    }
     if ($script:ScreenRecProcess -and $script:ScreenRecProcess.HasExited) { Stop-ScreenRecord $true }
 }
 

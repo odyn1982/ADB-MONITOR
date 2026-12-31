@@ -1,5 +1,5 @@
 ﻿# --- Application state (defaults; no side effects, so tests can load this file) ---
-$script:AppVersion          = "3.0.0"
+$script:AppVersion          = "3.0.1"
 $script:DefaultGitHubRepo   = "odyn1982/ADB-MONITOR"
 $script:DefaultUadListUrl   = "https://raw.githubusercontent.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/main/resources/assets/uad_lists.json"
 $script:IsPortable          = (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Start_ADB_Monitor.bat"))
@@ -51,6 +51,14 @@ $script:LastState           = "init"
 $script:ActiveSerial        = $null
 $script:ActiveModel         = ""
 $script:PreferredSerial     = ""
+$script:TcpEndpoint         = ''
+$script:TcpOwner            = ''
+$script:RememberUsb         = $false
+$script:SavedUsbSerial      = ''
+$script:BridgeRetry         = $null
+$script:ReadingApps         = $null
+$script:StoppingShells      = New-Object System.Collections.Generic.List[object]
+$script:JobSerial           = ''
 $script:ConnectedDevices    = @()
 $script:UsbSerial           = $null
 $script:UsbPhoneName        = $null
@@ -192,19 +200,55 @@ function Get-DefaultDataDir([string]$programDir, [bool]$portable) {
     return (Join-Path $env:LOCALAPPDATA "ADB Monitor")
 }
 
+function Merge-RecoveryNotes([string]$fromDir, [string]$toDir) {
+    $old = Join-Path $fromDir 'charging-recovery.json'
+    $new = Join-Path $toDir 'charging-recovery.json'
+    if ($old -eq $new -or -not [IO.File]::Exists($old)) { return 0 }
+    $entries = [ordered]@{}
+    $before = @{}
+    foreach ($path in $new, $old) {
+        if (-not [IO.File]::Exists($path)) { continue }
+        $raw = [IO.File]::ReadAllText($path).Trim()
+        $before[$path] = $raw
+        if (-not $raw.StartsWith('[') -or -not $raw.EndsWith(']')) { throw "Invalid charging-recovery.json ($path)" }
+        $data = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+        foreach ($entry in $data) {
+            $id = [string]$entry.Serial
+            if (-not $id -or $entry.Kind -notin 'root','plug') { throw "Invalid charging-recovery.json ($path)" }
+            if ($entries.Contains($id)) {
+                if ((ConvertTo-Json $entries[$id] -Compress -Depth 10) -cne (ConvertTo-Json $entry -Compress -Depth 10)) {
+                    throw "Conflicting charging-recovery.json ($old, $new)"
+                }
+            } else { $entries[$id] = $entry }
+        }
+    }
+    $payload = ConvertTo-Json -InputObject @($entries.Values) -Compress -Depth 10
+    $tmp = "$new.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, $payload, [Text.UTF8Encoding]::new($true))
+        if ($before.ContainsKey($new)) {
+            if ([IO.File]::ReadAllText($new).Trim() -cne $before[$new]) { throw "Changed: $new" }
+            [IO.File]::Replace($tmp, $new, "$tmp.bak")
+        } else { [IO.File]::Move($tmp,$new) }
+        if ([IO.File]::ReadAllText($new) -cne $payload -or [IO.File]::ReadAllText($old).Trim() -cne $before[$old]) {
+            throw "Check charging-recovery.json ($old, $new)"
+        }
+        [IO.File]::Delete($old)
+        [IO.File]::Delete("$tmp.bak")
+        return 1
+    } finally { [IO.File]::Delete($tmp) }
+}
+
 function Move-LegacySettings([string]$fromDir, [string]$toDir) {
-    # One-time copy of settings kept next to the program by versions up to 2.8.0
     if ($fromDir -eq $toDir) { return 0 }
-    if (Test-Path -LiteralPath (Join-Path $toDir 'adb_monitor_config.txt')) { return 0 }
-    $copied = 0
+    $copied = Merge-RecoveryNotes $fromDir $toDir
     foreach ($name in $script:DataFileNames) {
+        if ($name -eq 'charging-recovery.json') { continue }
         $old = Join-Path $fromDir $name
         $new = Join-Path $toDir $name
-        if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $new)) {
-            [System.IO.File]::Copy($old, $new)
+        if ([IO.File]::Exists($old) -and -not [IO.File]::Exists($new)) {
+            [IO.File]::Copy($old, $new)
             $copied++
-            # A note about switched-off charging may exist only once: the uninstaller looks for it in both folders.
-            if ($name -eq 'charging-recovery.json') { [System.IO.File]::Delete($old) }
         }
     }
     return $copied
@@ -223,6 +267,7 @@ function Initialize-DataDir([string]$programDir, [bool]$portable) {
     $script:GnirehtetConfigFile  = Join-Path $dir "gnirehtet_path.txt"
     $script:RecoveryFile         = Join-Path $dir 'charging-recovery.json'
     $script:MigratedSettings     = 0
+    $script:MigrationFailed     = $false
     try { $script:MigratedSettings = Move-LegacySettings $programDir $dir }
-    catch { Write-AppLog 'Settings migration' $_ }
+    catch { $script:MigrationFailed = $true; $script:RecoveryBlocked = $true; Write-AppLog 'Settings migration' $_ }
 }

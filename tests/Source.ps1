@@ -41,6 +41,7 @@ function Set-TestPhone([string]$serial, [string]$model = 'Lab Phone', [string]$t
 # ". $FakeCalls" in a test block: adb and network calls are written down; a prepared answer is given at once.
 $script:FakeCalls = {
     function Start-AdbAsync([string]$key, [string]$arguments, [int]$timeoutMs, [scriptblock]$onDone, [hashtable]$ctx = @{}) {
+        if (Test-AsyncPending $key) { return $false }
         $script:Calls.Add(@{ Key = $key; Args = $arguments; Timeout = $timeoutMs; OnDone = $onDone; Ctx = $ctx })
         if ($script:Replies.ContainsKey($key)) { & $onDone $script:Replies[$key] $ctx }
         return $true

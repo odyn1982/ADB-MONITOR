@@ -3,6 +3,7 @@ $script:ConfigKeys = @(
     'ConfigVersion', 'FirstRun', 'Language', 'ChargeLimit', 'ChargeHintShown', 'AutoChargeCutoff', 'ChargeLimitPopup', 'ChargeCutoffHook',
     'AutoReconnectBridge', 'ShizukuCommand', 'PorterCommand', 'GitHubRepo', 'UseToasts', 'CrashWatch',
     'PlugType', 'PlugHost', 'PlugEntity', 'PlugTokenEnc', 'PlugOrigin', 'PlugAutoOn', 'UadListUrl',
+    'RememberUsb', 'SavedUsbSerial', 'TcpEndpoint', 'TcpOwner',
     'UpdateCheckMode', 'LastUpdateCheck', 'ClassicMenu', 'ShowAdvanced', 'ResultsDir'
 )
 
@@ -54,6 +55,10 @@ function Set-ConfigValue([string]$k, [string]$v) {
             if ([DateTime]::TryParseExact($v, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d)) { $script:LastUpdateCheck = $d }
         }
         "ClassicMenu"         { $script:ClassicMenu = $on }
+        "TcpEndpoint"         { if ($v -match ':5555$' -and (Test-PairAddress $v)) { $script:TcpEndpoint = $v } }
+        "TcpOwner"            { if (Test-PersistentSerial $v) { $script:TcpOwner = $v } }
+        "RememberUsb"         { $script:RememberUsb = $on }
+        "SavedUsbSerial"      { if (Test-PersistentSerial $v) { $script:SavedUsbSerial = $v } }
         "ShowAdvanced"        { $script:ShowAdvanced = $on }
         "ResultsDir"          { $script:ResultsDir = $v }
     }
@@ -72,6 +77,7 @@ function Load-MonitorConfig {
         return
     }
     foreach ($k in $values.Keys) { Set-ConfigValue $k $values[$k] }
+    if ($script:RememberUsb -and $script:SavedUsbSerial) { $script:PreferredSerial = $script:SavedUsbSerial }
     # Up to 2.8.0 the limit was 80% by default and could be missing from the file: keep what the user had.
     if (-not $values.ContainsKey('ConfigVersion')) {
         if (-not $script:ChargeLimitSaved) { $script:ChargeLimit = 80; $script:ChargeLimitSaved = $true }
@@ -106,6 +112,10 @@ function Get-ConfigText {
         "UpdateCheckMode=$($script:UpdateCheckMode)",
         "LastUpdateCheck=$(if ($script:LastUpdateCheck -gt [DateTime]::MinValue) { $script:LastUpdateCheck.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) })",
         "ClassicMenu=$(& $flag $script:ClassicMenu)",
+        "TcpEndpoint=$($script:TcpEndpoint)",
+        "TcpOwner=$($script:TcpOwner)",
+        "RememberUsb=$(& $flag $script:RememberUsb)",
+        "SavedUsbSerial=$($script:SavedUsbSerial)",
         "ShowAdvanced=$(& $flag $script:ShowAdvanced)",
         "ResultsDir=$($script:ResultsDir)"
     )
@@ -132,7 +142,10 @@ function Show-SaveWarning {
 
 function Get-ResultsDirectory {
     # Folder for screenshots, recordings, logs and reports. Default: Desktop.
-    if ($script:ResultsDir -and (Test-Path -LiteralPath $script:ResultsDir)) { return $script:ResultsDir }
+    if ($script:ResultsDir) {
+        if ([IO.Directory]::Exists($script:ResultsDir)) { return $script:ResultsDir }
+        throw (T 'ResultsUnavailable' @($script:ResultsDir))
+    }
     return [Environment]::GetFolderPath("Desktop")
 }
 
@@ -144,8 +157,12 @@ function Test-WindowsAutostart {
 function New-AutostartShortcut {
     $wsh = New-Object -ComObject WScript.Shell
     $sc = $wsh.CreateShortcut($script:StartupShortcutPath)
-    $sc.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $sc.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+    $launcher = Join-Path $PSScriptRoot 'ADB_Monitor.exe'
+    if ([IO.File]::Exists($launcher)) { $sc.TargetPath = $launcher; $sc.Arguments = '' }
+    else {
+        $sc.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $sc.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+    }
     $sc.WorkingDirectory = $PSScriptRoot
     $sc.WindowStyle = 7
     $sc.Description = "ADB Monitor v$($script:AppVersion)"

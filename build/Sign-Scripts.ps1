@@ -4,7 +4,7 @@
     Signs adb_monitor.ps1 with an Authenticode code-signing certificate.
 
 .DESCRIPTION
-    Only .ps1 files can carry an Authenticode signature. The .bat installer and
+    Signs PowerShell scripts and Windows executables. The .bat installer and
     uninstaller cannot be signed: Windows does not check signatures on batch files.
 
     Certificate source (first one found):
@@ -22,6 +22,7 @@
 #>
 [CmdletBinding()]
 param(
+    [string]$BaseDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$PfxPath,
     [SecureString]$PfxPassword,
     [string]$Thumbprint,
@@ -30,7 +31,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = $BaseDirectory
 $tempPfx = $null
 
 try {

@@ -15,6 +15,7 @@ function New-GeneralPage($ui) {
     $ui.Autostart = New-AppCheckBox (T 'MenuAutostart') (Test-WindowsAutostart)
     $ui.Toasts = New-AppCheckBox (T 'MenuToasts') $script:UseToasts
     $ui.Advanced = New-AppCheckBox (T 'SetAdvanced') $script:ShowAdvanced
+    $ui.RememberUsb = New-AppCheckBox (T 'RememberUsb') $script:RememberUsb
     # The chosen folder is shown even when its drive is not connected now, so that "Save" does not lose it.
     $ui.Results = New-AppTextBox (T 'SetResults') $(if ($script:ResultsDir) { $script:ResultsDir } else { Get-ResultsDirectory })
     $ui.Results.ReadOnly = $true
@@ -33,7 +34,7 @@ function New-GeneralPage($ui) {
     $ui.Results.Anchor = 'Left, Right'
     Add-GridRow $folder @($ui.Results, $pick)
     Add-SettingRow $page (T 'MenuLanguage') $ui.Language
-    foreach ($c in $ui.Autostart, $ui.Toasts, $ui.Advanced) { Add-GridRow $page @($c) -Span 2 }
+    foreach ($c in $ui.Autostart, $ui.Toasts, $ui.Advanced, $ui.RememberUsb) { Add-GridRow $page @($c) -Span 2 }
     Add-SettingRow $page (T 'SetResults') $folder
     return $page
 }
@@ -62,14 +63,27 @@ $script:ToolRows = @(@('Adb', 'adb', $true), @('Scrcpy', 'scrcpy', $false), @('F
 
 function Update-ToolRows($ui) {
     # State and version next to each tool. The searches look only at known folders and never ask anything.
-    [void](Test-AdbPresent)
-    [void](Find-Scrcpy $false)
-    [void](Find-Ffmpeg $false)
-    [void](Find-Aapt2)
-    [void](Find-Bundletool)
-    [void](Find-Gnirehtet)
+    $saved = @{}
+    $detected = @{}
     foreach ($row in $script:ToolRows) {
-        $path = [string](Get-Variable -Name "$($row[0])Path" -Scope Script -ValueOnly)
+        $saved[$row[0]] = Get-Variable -Name "$($row[0])Path" -Scope Script -ValueOnly
+    }
+    try {
+        $detected.Adb = if ([IO.File]::Exists($script:AdbPath)) { $script:AdbPath } else { Find-AdbPath }
+        [void](Find-Scrcpy $false)
+        [void](Find-Ffmpeg $false)
+        [void](Find-Aapt2)
+        [void](Find-Bundletool)
+        [void](Find-Gnirehtet)
+        foreach ($name in $saved.Keys) {
+            if ($name -ne 'Adb') { $detected[$name] = Get-Variable -Name "${name}Path" -Scope Script -ValueOnly }
+        }
+    } finally {
+        foreach ($name in $saved.Keys) { Set-Variable -Name "${name}Path" -Scope Script -Value $saved[$name] }
+    }
+    foreach ($row in $script:ToolRows) {
+        $path = [string]$detected[$row[0]]
+        if ($ui.ToolDraft.ContainsKey($row[0])) { $path = $ui.ToolDraft[$row[0]] }
         $version = Get-ToolVersion $path
         $label = $ui.Tools[$row[0]]
         if ($version -eq 'missing') {
@@ -86,6 +100,7 @@ function Update-ToolRows($ui) {
 function New-ToolsPage($ui) {
     $page = New-AppGrid @('120', '100%', 'auto') 'Top'
     $ui.Tools = @{}
+    $ui.ToolDraft = @{}
     $ui.Tip = New-Object System.Windows.Forms.ToolTip
     foreach ($row in $script:ToolRows) {
         $name = New-AppLabel $row[1]
@@ -96,7 +111,7 @@ function New-ToolsPage($ui) {
         $pick = New-AppButton (T 'ToolPick')
         $pick.AccessibleName = "$((T 'ToolPick').Replace('&', '')) $($row[1])"
         $pick.Tag = $row[0]
-        $pick.Add_Click({ param($s, $e) $tag = $s.FindForm().Tag; if (Select-ToolByUser ([string]$s.Tag)) { Update-ToolRows $tag } })
+        $pick.Add_Click({ param($s, $e) $tag = $s.FindForm().Tag; Select-ToolDraft $tag ([string]$s.Tag) })
         Add-GridRow $page @($name, $state, $pick)
     }
     $open = New-AppButton (T 'MenuOpenTools') 'Secondary' { Open-ToolsFolder }
@@ -195,7 +210,37 @@ function Show-SettingsPage($ui, [int]$index) {
     if ($index -eq 2 -and -not $ui.ToolsRead) { $ui.ToolsRead = $true; Update-ToolRows $ui }
 }
 
+function Select-ToolDraft($ui, [string]$name) {
+    $choice = $script:ToolChoices[$name]
+    if ($name -eq 'Adb') { $choice = @{Title='SelectAdbTitle'; Filter='SelectAdbFilter'} }
+    $chosen = Select-ExeManual (T $choice.Title) (T $choice.Filter) ''
+    if (-not $chosen) { return }
+    $ui.ToolDraft[$name] = $chosen
+    Update-ToolRows $ui
+}
+
+function Save-ToolDraft($ui) {
+    foreach ($name in $ui.ToolDraft.Keys) {
+        $path = $ui.ToolDraft[$name]
+        if (-not [IO.File]::Exists($path)) { Show-SaveWarning; continue }
+        Save-ToolPath $path (Get-Variable -Name "${name}ConfigFile" -Scope Script -ValueOnly)
+        if (-not $script:PathSaved) { continue }
+        if ($name -eq 'Adb') {
+            Stop-AdbReads
+            Stop-DeviceTracker
+            Stop-CrashWatcher
+            Clear-ActiveDevice
+            Set-AdbPath $path
+            $script:LastState = 'retry'
+            Request-StatusRefresh $true
+        } else { Set-Variable -Name "${name}Path" -Scope Script -Value $path }
+    }
+}
+
 function Save-SettingsForm($ui) {
+    Save-ToolDraft $ui
+    $script:RememberUsb = $ui.RememberUsb.Checked
+    $script:SavedUsbSerial = Get-PersistentSelection
     $script:ShowAdvanced = $ui.Advanced.Checked
     $script:ClassicMenu = $ui.Classic.Checked
     $script:AutoReconnectBridge = $ui.Bridge.Checked

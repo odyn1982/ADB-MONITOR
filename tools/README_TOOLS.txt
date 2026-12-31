@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR 3.0.0 - FOLDER NARZĘDZI / TOOLS FOLDER (tools\)
+  ADB MONITOR 3.0.1 - FOLDER NARZĘDZI / TOOLS FOLDER (tools\)
 ====================================================================
 
 [PL]

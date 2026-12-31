@@ -148,9 +148,10 @@ function Update-PanelDevices($ui) {
     $ui.DeviceKey = $key
     $ui.Serials = @($devices | ForEach-Object { $_.Serial }) + ''
     $ui.Devices.Items.Clear()
-    foreach ($d in $devices) { [void]$ui.Devices.Items.Add("$($d.Model) ($($d.Type))") }
+    foreach ($d in $devices) { [void]$ui.Devices.Items.Add("$($d.Model) ($($d.Type)) [$($d.Serial)]") }
     [void]$ui.Devices.Items.Add($(if ($devices.Count) { T 'MenuDevicesAuto' } else { T 'StateNoPhone' }))
-    $ui.Devices.SelectedIndex = [Math]::Max(0, [array]::IndexOf([string[]]$ui.Serials, [string]$script:ActiveSerial))
+    $target = if ($script:ActiveSerial) { $script:ActiveSerial } else { $script:PreferredSerial }
+    $ui.Devices.SelectedIndex = [array]::IndexOf([string[]]$ui.Serials, [string]$target)
 }
 
 function Select-PanelDevice($ui) {
@@ -231,6 +232,7 @@ function Update-Panel($ui) {
     }
     # Diagnostics and "More" stay available without a phone.
     for ($i = 0; $i -lt 3; $i++) { $ui.MenuButtons[$i].Enabled = $ready }
+    $ui.MenuButtons[2].Enabled = $ready -or (Get-CommandState 'resume').Enabled
     if ($ready) { Update-PhoneBox $ui.Phone } else { Update-StepsBox $ui.Steps }
     Update-JobsBox $ui.Jobs
 }

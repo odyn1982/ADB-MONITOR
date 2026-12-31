@@ -134,15 +134,17 @@ function Request-BatteryRead {
     if (Start-AdbAsync 'battery' $cmd 8000 { param($reply, $ctx) Complete-BatteryRead $reply $ctx } $ctx) { $script:LastBatteryCheck = Get-Date }
 }
 
+function Set-BatteryDisplay($info) {
+    $script:LastBatInfo = $info
+    $script:BatteryText = if ($info) { $info.ShortText } else { '' }
+    $script:BatteryDetailText = if ($info) { $info.DetailText } else { T 'BatNoData' }
+    $script:BatteryIsCharging = [bool]$info.IsCharging
+}
+
 function Complete-BatteryRead($reply, $ctx) {
     if (-not (Test-CallTarget $ctx)) { $script:LastBatteryCheck = [DateTime]::MinValue; return }
-    $info = if ($reply.Success -or $reply.Output) { ConvertFrom-BatteryText $reply.Output $ctx.Serial } else { $null }
-    $script:LastBatInfo = $info
-    if ($info) {
-        $script:BatteryText       = $info.ShortText
-        $script:BatteryDetailText = $info.DetailText
-        $script:BatteryIsCharging = $info.IsCharging
-    }
+    $info = if ($reply.Success) { ConvertFrom-BatteryText $reply.Output $ctx.Serial } else { $null }
+    Set-BatteryDisplay $info
     Show-DeviceStatusText
     Show-ConnectedNotice
     if ($info) { Test-BatteryChargeLimit $info $ctx.Serial }
@@ -415,6 +417,7 @@ function Get-ResumeEntry([string]$serial) {
 
 function Complete-ResumeCharging([string]$serial) {
     if (-not (Remove-ChargeRecovery $serial)) { return $false }
+    if ($script:ActiveSerial -and $serial -cne $script:ActiveSerial) { return $true }
     $script:ChargeCutTime = $null
     $script:ChargeCutoffActive = $false
     $script:ChargeCutoffSerial = $null
@@ -446,8 +449,18 @@ function Resume-ChargingQuietly([string]$serial, [int]$timeoutMs) {
     if ($entry.Kind -eq 'plug') {
         $call = New-ConfiguredPlugCall $true
         if ($call.Error) { return $false }
-        $sent = Send-HttpRequest $call.Request $timeoutMs
-        try { return ($sent.Task.Wait($timeoutMs) -and $sent.Task.Result.IsSuccessStatusCode) } finally { $sent.Cancel.Dispose() }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($request in $call.Request, $call.Verify) {
+            $remaining = $timeoutMs - [int]$clock.ElapsedMilliseconds
+            if ($remaining -le 0) { return $false }
+            $sent = Send-HttpRequest $request $remaining
+            try {
+                if (-not $sent.Task.Wait($remaining)) { $sent.Cancel.Cancel(); return $false }
+                $reply = Get-HttpReply $sent.Task
+                if (-not $reply.Success) { return $false }
+            } finally { $sent.Cancel.Dispose() }
+        }
+        return (Test-PlugState $call $reply)
     }
     $p = [Diagnostics.Process]::Start((New-AdbStartInfo (Get-ChargingCommand $serial $true)))
     try {
@@ -459,7 +472,7 @@ function Resume-ChargingQuietly([string]$serial, [int]$timeoutMs) {
 
 function Start-ResumeCharging([string]$serial) {
     # Automatic resume. After a failure: next try in 1, 5 and then every 15 minutes.
-    if ((Get-Date) -lt $script:ResumeNextTry -or (Test-AsyncPending 'charge')) { return }
+    if ((Get-Date) -lt $script:ResumeNextTry -or (Test-AsyncPending 'charge') -or (Test-AsyncPending 'plug*')) { return }
     $entry = Get-ResumeEntry $serial
     if ($null -eq $entry) { Complete-AutoResume $false $serial; return }
     $ctx = @{ Serial = $serial }
@@ -473,6 +486,11 @@ function Start-ResumeCharging([string]$serial) {
 }
 
 function Complete-AutoResume([bool]$ok, [string]$serial) {
+    if ($script:SessionEnding -or $script:ExitRequested) { return }
+    if ($serial -cne $script:ActiveSerial) {
+        if ($ok) { [void](Remove-ChargeRecovery $serial) }
+        return
+    }
     if ($ok) { $ok = Complete-ResumeCharging $serial }
     if ($ok) {
         Show-Balloon (T 'BatPrefix') (T 'ResumeDoneBody') ([Windows.Forms.ToolTipIcon]::Info)
@@ -488,7 +506,7 @@ function Complete-AutoResume([bool]$ok, [string]$serial) {
 }
 
 function Test-BatteryChargeLimit($batInfo, [string]$serial) {
-    if ($null -eq $batInfo -or -not $serial) { return }
+    if ($script:SessionEnding -or $script:ExitRequested -or $null -eq $batInfo -or -not $serial) { return }
     $limit = $script:ChargeLimit
     $entry = $script:Recovery[$serial]
     if ($entry) {
@@ -541,6 +559,7 @@ function Get-CutReasonText([string]$reason) {
 }
 
 function Start-ChargeCut([hashtable]$ctx) {
+    $ctx.Generation = $script:Generation
     $entry = $script:Recovery[$ctx.Serial]
     $useRoot = $script:AutoChargeCutoff -and ($null -eq $script:DeviceCaps -or $script:DeviceCaps.HasRoot)
     # A cut-off already recorded for this phone is repeated the same way, so it can be undone the same way.
@@ -557,6 +576,8 @@ function Start-ChargeCut([hashtable]$ctx) {
 }
 
 function Complete-RootCut($cut, [hashtable]$ctx) {
+    if ($script:SessionEnding -or $ctx.Serial -cne $script:ActiveSerial -or
+        ($ctx.ContainsKey('Generation') -and $ctx.Generation -ne $script:Generation)) { return }
     if ($cut.Success) {
         $script:ChargeCutTime = Get-Date
         $script:ChargeCutoffActive = $true
@@ -581,6 +602,8 @@ function Start-PlugCut([hashtable]$ctx) {
 }
 
 function Complete-PlugCut($reply, [hashtable]$ctx) {
+    if ($script:SessionEnding -or $ctx.Serial -cne $script:ActiveSerial -or
+        ($ctx.ContainsKey('Generation') -and $ctx.Generation -ne $script:Generation)) { return }
     if ($reply.Success) {
         $script:ChargeCutTime = Get-Date
         Show-Balloon (T "LimitReachedTitle" @($ctx.Limit)) (T "PlugOffBody" @($ctx.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
@@ -593,6 +616,7 @@ function Complete-PlugCut($reply, [hashtable]$ctx) {
 }
 
 function Complete-ChargeAlarm([hashtable]$ctx) {
+    if ($script:SessionEnding -or $script:ExitRequested -or $ctx.Serial -cne $script:ActiveSerial) { return }
     try { [System.Media.SystemSounds]::Exclamation.Play() } catch { Write-AppLog 'Alarm sound' $_ }
     $note = ''
     if ($script:ChargeCutoffHook -and (Invoke-ChargeLimitHook)) { $note = T "LimitNoteHookRan" }

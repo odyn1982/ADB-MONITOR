@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# ADB Monitor v3.0.0 (PL / EN) - Full Edition
+# ADB Monitor v3.0.1 (PL / EN) - Full Edition
 # ============================================================
 # adb_monitor.ps1 is merged from the src\ folder by build\Merge-Source.ps1.
 # Change the files in src\, not the merged script.
@@ -35,7 +35,7 @@ if (-not $createdNew) {
 }
 
 # --- Application state (defaults; no side effects, so tests can load this file) ---
-$script:AppVersion          = "3.0.0"
+$script:AppVersion          = "3.0.1"
 $script:DefaultGitHubRepo   = "odyn1982/ADB-MONITOR"
 $script:DefaultUadListUrl   = "https://raw.githubusercontent.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/main/resources/assets/uad_lists.json"
 $script:IsPortable          = (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Start_ADB_Monitor.bat"))
@@ -87,6 +87,14 @@ $script:LastState           = "init"
 $script:ActiveSerial        = $null
 $script:ActiveModel         = ""
 $script:PreferredSerial     = ""
+$script:TcpEndpoint         = ''
+$script:TcpOwner            = ''
+$script:RememberUsb         = $false
+$script:SavedUsbSerial      = ''
+$script:BridgeRetry         = $null
+$script:ReadingApps         = $null
+$script:StoppingShells      = New-Object System.Collections.Generic.List[object]
+$script:JobSerial           = ''
 $script:ConnectedDevices    = @()
 $script:UsbSerial           = $null
 $script:UsbPhoneName        = $null
@@ -228,19 +236,55 @@ function Get-DefaultDataDir([string]$programDir, [bool]$portable) {
     return (Join-Path $env:LOCALAPPDATA "ADB Monitor")
 }
 
+function Merge-RecoveryNotes([string]$fromDir, [string]$toDir) {
+    $old = Join-Path $fromDir 'charging-recovery.json'
+    $new = Join-Path $toDir 'charging-recovery.json'
+    if ($old -eq $new -or -not [IO.File]::Exists($old)) { return 0 }
+    $entries = [ordered]@{}
+    $before = @{}
+    foreach ($path in $new, $old) {
+        if (-not [IO.File]::Exists($path)) { continue }
+        $raw = [IO.File]::ReadAllText($path).Trim()
+        $before[$path] = $raw
+        if (-not $raw.StartsWith('[') -or -not $raw.EndsWith(']')) { throw "Invalid charging-recovery.json ($path)" }
+        $data = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+        foreach ($entry in $data) {
+            $id = [string]$entry.Serial
+            if (-not $id -or $entry.Kind -notin 'root','plug') { throw "Invalid charging-recovery.json ($path)" }
+            if ($entries.Contains($id)) {
+                if ((ConvertTo-Json $entries[$id] -Compress -Depth 10) -cne (ConvertTo-Json $entry -Compress -Depth 10)) {
+                    throw "Conflicting charging-recovery.json ($old, $new)"
+                }
+            } else { $entries[$id] = $entry }
+        }
+    }
+    $payload = ConvertTo-Json -InputObject @($entries.Values) -Compress -Depth 10
+    $tmp = "$new.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, $payload, [Text.UTF8Encoding]::new($true))
+        if ($before.ContainsKey($new)) {
+            if ([IO.File]::ReadAllText($new).Trim() -cne $before[$new]) { throw "Changed: $new" }
+            [IO.File]::Replace($tmp, $new, "$tmp.bak")
+        } else { [IO.File]::Move($tmp,$new) }
+        if ([IO.File]::ReadAllText($new) -cne $payload -or [IO.File]::ReadAllText($old).Trim() -cne $before[$old]) {
+            throw "Check charging-recovery.json ($old, $new)"
+        }
+        [IO.File]::Delete($old)
+        [IO.File]::Delete("$tmp.bak")
+        return 1
+    } finally { [IO.File]::Delete($tmp) }
+}
+
 function Move-LegacySettings([string]$fromDir, [string]$toDir) {
-    # One-time copy of settings kept next to the program by versions up to 2.8.0
     if ($fromDir -eq $toDir) { return 0 }
-    if (Test-Path -LiteralPath (Join-Path $toDir 'adb_monitor_config.txt')) { return 0 }
-    $copied = 0
+    $copied = Merge-RecoveryNotes $fromDir $toDir
     foreach ($name in $script:DataFileNames) {
+        if ($name -eq 'charging-recovery.json') { continue }
         $old = Join-Path $fromDir $name
         $new = Join-Path $toDir $name
-        if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $new)) {
-            [System.IO.File]::Copy($old, $new)
+        if ([IO.File]::Exists($old) -and -not [IO.File]::Exists($new)) {
+            [IO.File]::Copy($old, $new)
             $copied++
-            # A note about switched-off charging may exist only once: the uninstaller looks for it in both folders.
-            if ($name -eq 'charging-recovery.json') { [System.IO.File]::Delete($old) }
         }
     }
     return $copied
@@ -259,8 +303,9 @@ function Initialize-DataDir([string]$programDir, [bool]$portable) {
     $script:GnirehtetConfigFile  = Join-Path $dir "gnirehtet_path.txt"
     $script:RecoveryFile         = Join-Path $dir 'charging-recovery.json'
     $script:MigratedSettings     = 0
+    $script:MigrationFailed     = $false
     try { $script:MigratedSettings = Move-LegacySettings $programDir $dir }
-    catch { Write-AppLog 'Settings migration' $_ }
+    catch { $script:MigrationFailed = $true; $script:RecoveryBlocked = $true; Write-AppLog 'Settings migration' $_ }
 }
 
 # --- Texts, log, safe writes and small helpers used everywhere ---
@@ -425,6 +470,19 @@ function ConvertTo-AsciiTranslit([string]$text) {
 # --- Localization Dictionary (PL / EN) ---
 $script:Strings = @{
     PL = @{
+        RememberUsb              = "Zapamiętaj ręcznie wybrany telefon USB"
+        VerifyTarget             = "Sprawdzam połączenie z {0}. Polecenia telefonu są wstrzymane."
+        ReadInterrupted          = "Odczyt przerwany. Odśwież dane."
+        ClearCacheAsk            = "{0} [{1}] — Android może usunąć pamięć podręczną wielu aplikacji. Kontynuować?"
+        ApkUnverified            = "Nie udało się potwierdzić zgodności lub wersji. Mimo to zainstalować {0} na {1}?"
+        ChangesInterrupted       = "Potwierdzone zmiany: {0} z {1}. Operacja przerwana. Odczytaj uprawnienia ponownie."
+        ResultsUnavailable       = "Folder {0} jest niedostępny. Zapis wstrzymany. Sprawdź dysk lub wybierz inny folder w ustawieniach."
+        WifiUnconfirmed          = "Nie potwierdzono powrotu do USB. Podłącz telefon kablem i sprawdź stan debugowania."
+        WifiRisk                 = "Włączenie ADB przez port 5555 może udostępnić debugowanie w sieci lokalnej. Kontynuować na {0} tylko w zaufanej sieci?"
+        UpdateInterrupted        = "Aktualizacja została przerwana. Przed ponowieniem sprawdź kopię wskazaną w pliku .adb-monitor-update w folderze programu."
+        PlugNotVerified          = "Odebrano odpowiedź, ale stan gniazdka jest niepotwierdzony. Sprawdź zasilanie."
+        LinkStopUnknown          = "Nie potwierdzono zatrzymania na telefonie. Sprawdź stan połączenia."
+        WifiRecovered            = "Nie udało się potwierdzić powrotu {0} do USB. Czy ręcznie sprawdzono i wyłączono port 5555 na tamtym telefonie? Potwierdzenie usunie przypomnienie."
         ProfileRequired          = "Wybierz właściwe urządzenie i przełącz Androida na profil właściciela (user 0)."
         NotVerified              = "Telefon nie potwierdził polecenia. Sprawdź jego stan i spróbuj ponownie."
         SessionOnly              = "Nie udało się zapisać ustawień w {0}. Zmiany znikną po zamknięciu programu."
@@ -452,7 +510,7 @@ $script:Strings = @{
         ArchiveLimit             = "Nieprawidłowa lub zbyt duża paczka."
         ConfirmInstall           = "Zainstalować {0} na {1}? Nie udało się sprawdzić, czy aplikacja pasuje do telefonu."
         ConfirmSplit             = "Te pliki to części jednej aplikacji. Zainstalować je razem?"
-        DropSummary              = "Telefon: {0}`r`nAplikacje do instalacji: {1}`r`nInne pliki: {2} (trafią do folderu Download)"
+        DropSummary              = "Telefon: {0}`r`nAplikacje do instalacji: {1}`r`nInne pliki: {2} (trafią do folderu Download). Kopiowanie zastąpi pliki o tych samych nazwach. Istniejące foldery pozostaną bez zmian."
         ConfirmCopy              = "Skopiować na {1}?`r`nLiczba plików: {0}. Trafią do folderu Download. Pliki o tych samych nazwach zostaną zastąpione."
         ProcessDone              = "Proces zakończony"
         PinnedMissing            = "Nie widzę wybranego telefonu {0}"
@@ -1302,6 +1360,19 @@ $script:Strings = @{
         AppRiskUnknown           = "? bez oceny"
     }
     EN = @{
+        RememberUsb              = "Remember the manually selected USB phone"
+        VerifyTarget             = "Checking connection to {0}. Phone commands are paused."
+        ReadInterrupted          = "Read interrupted. Refresh to try again."
+        ClearCacheAsk            = "{0} [{1}] — Android may clear cached files for multiple apps. Continue?"
+        ApkUnverified            = "Compatibility or version could not be verified. Install {0} on {1} anyway?"
+        ChangesInterrupted       = "Confirmed changes: {0} of {1}. Operation interrupted. Read permissions again."
+        ResultsUnavailable       = "The folder {0} is unavailable. Saving stopped. Check the drive or select another folder in Settings."
+        WifiUnconfirmed          = "USB mode was not confirmed. Connect a cable and check the debugging mode."
+        WifiRisk                 = "ADB on port 5555 may expose debugging on the local network. Continue on {0} only on a trusted network?"
+        UpdateInterrupted        = "Update interrupted. Before retrying, check the backup referenced by .adb-monitor-update in the program folder."
+        PlugNotVerified          = "The plug state could not be verified. Check the power supply."
+        LinkStopUnknown          = "Stop was not confirmed on the phone. Check the connection."
+        WifiRecovered            = "USB mode for {0} was not confirmed. Have you manually checked and disabled port 5555 on that phone? Confirming clears the reminder."
         ProfileRequired          = "Select the intended device and switch Android to the owner profile (user 0)."
         NotVerified              = "The phone did not confirm the command. Check its state and try again."
         SessionOnly              = "Settings could not be saved in {0}. The changes will be lost when the program closes."
@@ -1329,7 +1400,7 @@ $script:Strings = @{
         ArchiveLimit             = "Invalid or oversized archive."
         ConfirmInstall           = "Install {0} on {1}? Whether the app fits the phone could not be checked."
         ConfirmSplit             = "These files are parts of one app. Install them together?"
-        DropSummary              = "Phone: {0}`r`nApps to install: {1}`r`nOther files: {2} (they go to the Download folder)"
+        DropSummary              = "Phone: {0}`r`nApps to install: {1}`r`nOther files: {2} (they go to the Download folder). Copying replaces files with the same names. Existing folders are preserved."
         ConfirmCopy              = "Copy to {1}?`r`nNumber of files: {0}. They go to the Download folder. Files with the same names are replaced."
         ProcessDone              = "Process finished"
         PinnedMissing            = "The chosen phone {0} is not connected"
@@ -2185,6 +2256,7 @@ $script:ConfigKeys = @(
     'ConfigVersion', 'FirstRun', 'Language', 'ChargeLimit', 'ChargeHintShown', 'AutoChargeCutoff', 'ChargeLimitPopup', 'ChargeCutoffHook',
     'AutoReconnectBridge', 'ShizukuCommand', 'PorterCommand', 'GitHubRepo', 'UseToasts', 'CrashWatch',
     'PlugType', 'PlugHost', 'PlugEntity', 'PlugTokenEnc', 'PlugOrigin', 'PlugAutoOn', 'UadListUrl',
+    'RememberUsb', 'SavedUsbSerial', 'TcpEndpoint', 'TcpOwner',
     'UpdateCheckMode', 'LastUpdateCheck', 'ClassicMenu', 'ShowAdvanced', 'ResultsDir'
 )
 
@@ -2236,6 +2308,10 @@ function Set-ConfigValue([string]$k, [string]$v) {
             if ([DateTime]::TryParseExact($v, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d)) { $script:LastUpdateCheck = $d }
         }
         "ClassicMenu"         { $script:ClassicMenu = $on }
+        "TcpEndpoint"         { if ($v -match ':5555$' -and (Test-PairAddress $v)) { $script:TcpEndpoint = $v } }
+        "TcpOwner"            { if (Test-PersistentSerial $v) { $script:TcpOwner = $v } }
+        "RememberUsb"         { $script:RememberUsb = $on }
+        "SavedUsbSerial"      { if (Test-PersistentSerial $v) { $script:SavedUsbSerial = $v } }
         "ShowAdvanced"        { $script:ShowAdvanced = $on }
         "ResultsDir"          { $script:ResultsDir = $v }
     }
@@ -2254,6 +2330,7 @@ function Load-MonitorConfig {
         return
     }
     foreach ($k in $values.Keys) { Set-ConfigValue $k $values[$k] }
+    if ($script:RememberUsb -and $script:SavedUsbSerial) { $script:PreferredSerial = $script:SavedUsbSerial }
     # Up to 2.8.0 the limit was 80% by default and could be missing from the file: keep what the user had.
     if (-not $values.ContainsKey('ConfigVersion')) {
         if (-not $script:ChargeLimitSaved) { $script:ChargeLimit = 80; $script:ChargeLimitSaved = $true }
@@ -2288,6 +2365,10 @@ function Get-ConfigText {
         "UpdateCheckMode=$($script:UpdateCheckMode)",
         "LastUpdateCheck=$(if ($script:LastUpdateCheck -gt [DateTime]::MinValue) { $script:LastUpdateCheck.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) })",
         "ClassicMenu=$(& $flag $script:ClassicMenu)",
+        "TcpEndpoint=$($script:TcpEndpoint)",
+        "TcpOwner=$($script:TcpOwner)",
+        "RememberUsb=$(& $flag $script:RememberUsb)",
+        "SavedUsbSerial=$($script:SavedUsbSerial)",
         "ShowAdvanced=$(& $flag $script:ShowAdvanced)",
         "ResultsDir=$($script:ResultsDir)"
     )
@@ -2314,7 +2395,10 @@ function Show-SaveWarning {
 
 function Get-ResultsDirectory {
     # Folder for screenshots, recordings, logs and reports. Default: Desktop.
-    if ($script:ResultsDir -and (Test-Path -LiteralPath $script:ResultsDir)) { return $script:ResultsDir }
+    if ($script:ResultsDir) {
+        if ([IO.Directory]::Exists($script:ResultsDir)) { return $script:ResultsDir }
+        throw (T 'ResultsUnavailable' @($script:ResultsDir))
+    }
     return [Environment]::GetFolderPath("Desktop")
 }
 
@@ -2326,8 +2410,12 @@ function Test-WindowsAutostart {
 function New-AutostartShortcut {
     $wsh = New-Object -ComObject WScript.Shell
     $sc = $wsh.CreateShortcut($script:StartupShortcutPath)
-    $sc.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $sc.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+    $launcher = Join-Path $PSScriptRoot 'ADB_Monitor.exe'
+    if ([IO.File]::Exists($launcher)) { $sc.TargetPath = $launcher; $sc.Arguments = '' }
+    else {
+        $sc.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $sc.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+    }
     $sc.WorkingDirectory = $PSScriptRoot
     $sc.WindowStyle = 7
     $sc.Description = "ADB Monitor v$($script:AppVersion)"
@@ -2789,7 +2877,7 @@ function Select-ExeManual([string]$title, [string]$filter, [string]$configFile) 
     $dlg.Filter = $filter
     try {
         if ((Invoke-InDialog { $dlg.ShowDialog() }) -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
-        Save-ToolPath $dlg.FileName $configFile
+        if ($configFile) { Save-ToolPath $dlg.FileName $configFile }
         return $dlg.FileName
     } finally { $dlg.Dispose() }
 }
@@ -2946,7 +3034,7 @@ function Wait-UiOperation($operation, [int]$timeoutMs, [string]$name = '', [swit
 }
 
 function Wait-UiDelay([int]$ms, [string]$name = '') {
-    [void](Wait-UiOperation ([Threading.Tasks.Task]::Delay($ms)) ($ms + 2000) $name)
+    return (Wait-UiOperation ([Threading.Tasks.Task]::Delay($ms)) ($ms + 2000) $name)
 }
 
 function Invoke-NamedOperation([string]$name, [scriptblock]$action) {
@@ -2982,7 +3070,11 @@ function Invoke-AdbUtf8([string]$arguments, [int]$timeoutMs = 15000) {
         $outTask = $p.StandardOutput.ReadToEndAsync()
         $errTask = $p.StandardError.ReadToEndAsync()
         if (Wait-UiOperation $p $timeoutMs -Process) {
-            return (New-AdbReply ($p.ExitCode -eq 0) (Get-TaskText $outTask) (Get-TaskText $errTask))
+            $stdout = Get-TaskText $outTask
+            if ($script:UiCancelled) { return (New-AdbReply $false '' (T 'OperationStopped') $false $true) }
+            $stderr = Get-TaskText $errTask
+            if ($script:UiCancelled) { return (New-AdbReply $false '' (T 'OperationStopped') $false $true) }
+            return (New-AdbReply ($p.ExitCode -eq 0) $stdout $stderr)
         }
         $cancelled = $script:UiCancelled
         try { $p.Kill() } catch { Write-AppLog 'Stop adb' $_ }
@@ -3075,6 +3167,7 @@ function Stop-AllBackgroundAdbTasks {
         foreach ($f in @($task.OutFile, $task.ErrFile)) {
             if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
         }
+        if ($task.Kind -eq 'push' -and $task.Ctx.Parts) { Write-AppLog "Stopped during temporary upload to $($task.Ctx.Serial)" }
         # Interrupted pulls: drop partial local files (the phone copy of a recording is kept)
         $partials = @()
         if ($task.Kind -eq "recpull") { $partials = @($task.Ctx.Local) }
@@ -3114,6 +3207,11 @@ function Update-BackgroundAdbTasks {
         $task.Proc = $null
         $task.Index++
         $stepFailed = $task.Cancelled -or -not $p -or ($task.StopOnError -and ($null -eq $exitCode -or $exitCode -ne 0))
+        if ($task.Kind -eq 'push' -and $task.Ctx.Parts) {
+            $last = $task.Results[$task.Results.Count - 1]
+            if ($task.Index % 2 -eq 1) { $stepFailed = $stepFailed -or -not (Test-AdbTransferOk $last) }
+            else { $stepFailed = $stepFailed -or $last.Text -notmatch '(?m)^ADB_MONITOR_PUBLISHED\s*$' }
+        }
         # Every step names its phone, so the work goes on while that phone is connected, active or not.
         if ($task.Index -lt $task.ArgList.Count -and $task.Ctx.Serial -and @($script:ConnectedDevices | ForEach-Object { $_.Serial }) -cnotcontains $task.Ctx.Serial) {
             $stepFailed = $true
@@ -3168,12 +3266,13 @@ function Start-AdbAsync([string]$key, [string]$arguments, [int]$timeoutMs, [scri
     return $true
 }
 
-function Start-ScriptAsync([string]$key, [string]$script, [int]$timeoutMs, [scriptblock]$onDone, [hashtable]$ctx = @{}) {
+function Start-ScriptAsync([string]$key, [string]$script, [int]$timeoutMs, [scriptblock]$onDone, [hashtable]$ctx = @{}, $arguments = $null) {
     # For slow Windows queries (WMI): the text runs in its own runspace and cannot see this program's variables.
     if ($script:ExitRequested -or (Test-AsyncPending $key)) { return $false }
     $call = @{ Key = $key; Kind = 'ps'; Clock = [Diagnostics.Stopwatch]::StartNew(); TimeoutMs = $timeoutMs; OnDone = $onDone; Ctx = $ctx }
     try {
         $call.Shell = [PowerShell]::Create().AddScript($script)
+        if ($null -ne $arguments) { [void]$call.Shell.AddArgument($arguments) }
         $call.Handle = $call.Shell.BeginInvoke()
     } catch {
         Write-AppLog "Background query $key" $_
@@ -3199,6 +3298,7 @@ function Receive-AsyncCall($call) {
             if ($call.Handle.IsCompleted) {
                 $r = New-AdbReply $true '' ''
                 $r.Items = @($call.Shell.EndInvoke($call.Handle))
+                if ($call.Shell.HadErrors) { return (New-AdbReply $false '' (T 'NotVerified')) }
                 return $r
             }
             if ($elapsed -ge $call.TimeoutMs) { return (New-AdbReply $false '' (T 'HttpTimeout') $true) }
@@ -3230,12 +3330,22 @@ function Close-AsyncCall($call) {
     if ($call.Cancel) { $call.Cancel.Dispose(); $call.Cancel = $null }
     if ($call.Shell) {
         # BeginStop, not Stop: a hung query must not block the window thread.
-        if ($call.Handle -and $call.Handle.IsCompleted) { $call.Shell.Dispose() } else { [void]$call.Shell.BeginStop($null, $null) }
+        if (-not $call.Handle -or $call.Handle.IsCompleted) { $call.Shell.Dispose() }
+        else {
+            # Poll the stop handle without blocking WinForms. Keep one owner until Dispose.
+            $stop = $call.Shell.BeginStop($null, $null)
+            $script:StoppingShells.Add(@{ Shell = $call.Shell; Stop = $stop })
+        }
         $call.Shell = $null
     }
 }
 
 function Invoke-AsyncPump {
+    foreach ($pending in $script:StoppingShells.ToArray()) {
+        if (-not $pending.Stop.IsCompleted) { continue }
+        try { $pending.Shell.EndStop($pending.Stop) } catch { Write-AppLog 'Stop worker' $_ }
+        finally { $pending.Shell.Dispose(); [void]$script:StoppingShells.Remove($pending) }
+    }
     foreach ($call in $script:AsyncCalls.ToArray()) {
         if (-not $script:AsyncCalls.Contains($call)) { continue }
         $reply = $null
@@ -3246,7 +3356,7 @@ function Invoke-AsyncPump {
         if ($reply.TimedOut -and $call.Kind -eq 'adb') { $script:LastAdbTimeout = Get-Date }
         try { & $call.OnDone $reply $call.Ctx } catch { Write-AppLog "Result of $($call.Key)" $_ }
     }
-    if ($script:AsyncCalls.Count -eq 0 -and $script:AsyncTimer) { $script:AsyncTimer.Stop() }
+    if (-not $script:StoppingShells.Count -and $script:AsyncCalls.Count -eq 0 -and $script:AsyncTimer) { $script:AsyncTimer.Stop() }
 }
 
 function Stop-AsyncCalls([string]$keyPattern = '*', [string]$kind = '') {
@@ -3262,12 +3372,23 @@ function Stop-AsyncCalls([string]$keyPattern = '*', [string]$kind = '') {
 function Stop-AdbReads {
     # Before a restart of ADB or after sleep. An interrupted cut-off has no result: it must be tried again.
     if (Test-AsyncPending 'charge') { $script:ChargeLimitNotified = $false }
+    $interrupted = @($script:AsyncCalls | Where-Object { $_.Kind -eq 'adb' -and $_.Ctx.Ui -and $_.Key -in 'pair','pair-connect','mdns','mdns-connect','apk-check' })
     Stop-AsyncCalls '*' 'adb'
+    Stop-AsyncCalls 'apps-parse'
+    $script:CapsSerial = ''
+    $script:BridgeRetry = $null
+    $failure = New-AdbReply $false '' (T 'ReadInterrupted') $false $true
+    if ($script:ReadingApps) { Complete-AppList $failure $script:ReadingApps }
+    foreach ($call in $interrupted) {
+        if (-not $call.Ctx.Ui.Form.IsDisposed) {
+            try { & $call.OnDone $failure $call.Ctx } catch { Write-AppLog 'Interrupted read' $_ }
+        }
+    }
 }
 
 function Test-CallTarget($ctx) {
     # A result that belongs to a phone which is no longer the active one is dropped.
-    return ($ctx.Serial -and $ctx.Serial -ceq $script:ActiveSerial -and $ctx.Generation -eq $script:Generation)
+    return (-not $script:SessionEnding -and -not $script:ExitRequested -and $ctx.Serial -and $ctx.Serial -ceq $script:ActiveSerial -and $ctx.Generation -eq $script:Generation)
 }
 
 # --- HTTP ---
@@ -3542,15 +3663,17 @@ function Request-BatteryRead {
     if (Start-AdbAsync 'battery' $cmd 8000 { param($reply, $ctx) Complete-BatteryRead $reply $ctx } $ctx) { $script:LastBatteryCheck = Get-Date }
 }
 
+function Set-BatteryDisplay($info) {
+    $script:LastBatInfo = $info
+    $script:BatteryText = if ($info) { $info.ShortText } else { '' }
+    $script:BatteryDetailText = if ($info) { $info.DetailText } else { T 'BatNoData' }
+    $script:BatteryIsCharging = [bool]$info.IsCharging
+}
+
 function Complete-BatteryRead($reply, $ctx) {
     if (-not (Test-CallTarget $ctx)) { $script:LastBatteryCheck = [DateTime]::MinValue; return }
-    $info = if ($reply.Success -or $reply.Output) { ConvertFrom-BatteryText $reply.Output $ctx.Serial } else { $null }
-    $script:LastBatInfo = $info
-    if ($info) {
-        $script:BatteryText       = $info.ShortText
-        $script:BatteryDetailText = $info.DetailText
-        $script:BatteryIsCharging = $info.IsCharging
-    }
+    $info = if ($reply.Success) { ConvertFrom-BatteryText $reply.Output $ctx.Serial } else { $null }
+    Set-BatteryDisplay $info
     Show-DeviceStatusText
     Show-ConnectedNotice
     if ($info) { Test-BatteryChargeLimit $info $ctx.Serial }
@@ -3823,6 +3946,7 @@ function Get-ResumeEntry([string]$serial) {
 
 function Complete-ResumeCharging([string]$serial) {
     if (-not (Remove-ChargeRecovery $serial)) { return $false }
+    if ($script:ActiveSerial -and $serial -cne $script:ActiveSerial) { return $true }
     $script:ChargeCutTime = $null
     $script:ChargeCutoffActive = $false
     $script:ChargeCutoffSerial = $null
@@ -3854,8 +3978,18 @@ function Resume-ChargingQuietly([string]$serial, [int]$timeoutMs) {
     if ($entry.Kind -eq 'plug') {
         $call = New-ConfiguredPlugCall $true
         if ($call.Error) { return $false }
-        $sent = Send-HttpRequest $call.Request $timeoutMs
-        try { return ($sent.Task.Wait($timeoutMs) -and $sent.Task.Result.IsSuccessStatusCode) } finally { $sent.Cancel.Dispose() }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($request in $call.Request, $call.Verify) {
+            $remaining = $timeoutMs - [int]$clock.ElapsedMilliseconds
+            if ($remaining -le 0) { return $false }
+            $sent = Send-HttpRequest $request $remaining
+            try {
+                if (-not $sent.Task.Wait($remaining)) { $sent.Cancel.Cancel(); return $false }
+                $reply = Get-HttpReply $sent.Task
+                if (-not $reply.Success) { return $false }
+            } finally { $sent.Cancel.Dispose() }
+        }
+        return (Test-PlugState $call $reply)
     }
     $p = [Diagnostics.Process]::Start((New-AdbStartInfo (Get-ChargingCommand $serial $true)))
     try {
@@ -3867,7 +4001,7 @@ function Resume-ChargingQuietly([string]$serial, [int]$timeoutMs) {
 
 function Start-ResumeCharging([string]$serial) {
     # Automatic resume. After a failure: next try in 1, 5 and then every 15 minutes.
-    if ((Get-Date) -lt $script:ResumeNextTry -or (Test-AsyncPending 'charge')) { return }
+    if ((Get-Date) -lt $script:ResumeNextTry -or (Test-AsyncPending 'charge') -or (Test-AsyncPending 'plug*')) { return }
     $entry = Get-ResumeEntry $serial
     if ($null -eq $entry) { Complete-AutoResume $false $serial; return }
     $ctx = @{ Serial = $serial }
@@ -3881,6 +4015,11 @@ function Start-ResumeCharging([string]$serial) {
 }
 
 function Complete-AutoResume([bool]$ok, [string]$serial) {
+    if ($script:SessionEnding -or $script:ExitRequested) { return }
+    if ($serial -cne $script:ActiveSerial) {
+        if ($ok) { [void](Remove-ChargeRecovery $serial) }
+        return
+    }
     if ($ok) { $ok = Complete-ResumeCharging $serial }
     if ($ok) {
         Show-Balloon (T 'BatPrefix') (T 'ResumeDoneBody') ([Windows.Forms.ToolTipIcon]::Info)
@@ -3896,7 +4035,7 @@ function Complete-AutoResume([bool]$ok, [string]$serial) {
 }
 
 function Test-BatteryChargeLimit($batInfo, [string]$serial) {
-    if ($null -eq $batInfo -or -not $serial) { return }
+    if ($script:SessionEnding -or $script:ExitRequested -or $null -eq $batInfo -or -not $serial) { return }
     $limit = $script:ChargeLimit
     $entry = $script:Recovery[$serial]
     if ($entry) {
@@ -3949,6 +4088,7 @@ function Get-CutReasonText([string]$reason) {
 }
 
 function Start-ChargeCut([hashtable]$ctx) {
+    $ctx.Generation = $script:Generation
     $entry = $script:Recovery[$ctx.Serial]
     $useRoot = $script:AutoChargeCutoff -and ($null -eq $script:DeviceCaps -or $script:DeviceCaps.HasRoot)
     # A cut-off already recorded for this phone is repeated the same way, so it can be undone the same way.
@@ -3965,6 +4105,8 @@ function Start-ChargeCut([hashtable]$ctx) {
 }
 
 function Complete-RootCut($cut, [hashtable]$ctx) {
+    if ($script:SessionEnding -or $ctx.Serial -cne $script:ActiveSerial -or
+        ($ctx.ContainsKey('Generation') -and $ctx.Generation -ne $script:Generation)) { return }
     if ($cut.Success) {
         $script:ChargeCutTime = Get-Date
         $script:ChargeCutoffActive = $true
@@ -3989,6 +4131,8 @@ function Start-PlugCut([hashtable]$ctx) {
 }
 
 function Complete-PlugCut($reply, [hashtable]$ctx) {
+    if ($script:SessionEnding -or $ctx.Serial -cne $script:ActiveSerial -or
+        ($ctx.ContainsKey('Generation') -and $ctx.Generation -ne $script:Generation)) { return }
     if ($reply.Success) {
         $script:ChargeCutTime = Get-Date
         Show-Balloon (T "LimitReachedTitle" @($ctx.Limit)) (T "PlugOffBody" @($ctx.Level)) ([System.Windows.Forms.ToolTipIcon]::Info)
@@ -4001,6 +4145,7 @@ function Complete-PlugCut($reply, [hashtable]$ctx) {
 }
 
 function Complete-ChargeAlarm([hashtable]$ctx) {
+    if ($script:SessionEnding -or $script:ExitRequested -or $ctx.Serial -cne $script:ActiveSerial) { return }
     try { [System.Media.SystemSounds]::Exclamation.Play() } catch { Write-AppLog 'Alarm sound' $_ }
     $note = ''
     if ($script:ChargeCutoffHook -and (Invoke-ChargeLimitHook)) { $note = T "LimitNoteHookRan" }
@@ -4063,9 +4208,9 @@ function Request-BridgeStatus([bool]$autoStart, [string]$startedKind = '') {
     # Background version for the monitor: after connecting and after an automatic start.
     if (-not $script:ActiveSerial) { return }
     $ctx = @{ Serial = $script:ActiveSerial; Generation = $script:Generation; AutoStart = $autoStart; StartedKind = $startedKind }
-    [void](Start-AdbAsync 'bridge' "-s `"$($ctx.Serial)`" shell `"$($script:BridgeShellCmd)`"" 8000 {
+    if (-not (Start-AdbAsync 'bridge' "-s `"$($ctx.Serial)`" shell `"$($script:BridgeShellCmd)`"" 8000 {
         param($reply, $ctx) Complete-BridgeStatus (ConvertFrom-BridgeText $reply.Output) $ctx
-    } $ctx)
+    } $ctx)) { $script:BridgeRetry = $ctx }
 }
 
 function Complete-BridgeStatus($st, $ctx) {
@@ -4232,7 +4377,7 @@ function Invoke-BridgeStart([string]$kind, [string]$serial, [bool]$silent) {
             $res = Invoke-Adb "-s `"$serial`" $(Normalize-AdbCommandArgs $fresh)" 12000 $true
         }
     }
-    Wait-UiDelay 1300 (T 'WaitBridge' @($kind))
+    if (-not (Wait-UiDelay 1300 (T 'WaitBridge' @($kind)))) { return $false }
     $st = Get-PrivilegeBridgeStatus $serial
     Update-BridgeStatusText $st
     $ok = Test-BridgeRunning $st $kind
@@ -4347,9 +4492,9 @@ function Get-DeviceCapabilities([string]$serial) {
 function Request-DeviceCapabilities {
     # Background version: the su question on the phone (Magisk) never freezes the program.
     $ctx = @{ Serial = $script:ActiveSerial; Generation = $script:Generation }
-    [void](Start-AdbAsync 'caps' "-s `"$($ctx.Serial)`" shell `"$($script:CapsShellCmd)`"" 8000 {
+    if (-not (Start-AdbAsync 'caps' "-s `"$($ctx.Serial)`" shell `"$($script:CapsShellCmd)`"" 8000 {
         param($reply, $ctx) Complete-CapsRead (ConvertFrom-CapsText $reply.Output) $ctx
-    } $ctx)
+    } $ctx)) { $script:CapsSerial = '' }
 }
 
 function Complete-CapsRead($info, $ctx) {
@@ -4362,10 +4507,10 @@ function Complete-CapsRead($info, $ctx) {
     }
     if (-not $info.NeedsSuTest) { $script:DeviceCaps = New-DeviceCaps $ctx.Serial $info ''; return }
     $ctx.Info = $info
-    [void](Start-AdbAsync 'caps-su' "-s `"$($ctx.Serial)`" shell `"su -c id`"" 4000 {
+    if (-not (Start-AdbAsync 'caps-su' "-s `"$($ctx.Serial)`" shell `"su -c id`"" 4000 {
         param($reply, $ctx)
         if (Test-CallTarget $ctx) { $script:DeviceCaps = New-DeviceCaps $ctx.Serial $ctx.Info $reply.Output }
-    } $ctx)
+    } $ctx)) { $script:CapsSerial = '' }
 }
 
 function Get-CapsSummary {
@@ -4599,15 +4744,33 @@ function Show-OpenWindow {
 }
 
 # --- Actions behind single menu entries ---
+function Test-PersistentSerial([string]$serial) {
+    return ($serial -cmatch '^[A-Za-z0-9_-]{1,128}$' -and $serial -notmatch '^(emulator-|unknown$|0+$)')
+}
+
+function Get-PersistentSelection {
+    $serial = $script:PreferredSerial
+    if (-not $script:RememberUsb -or -not (Test-PersistentSerial $serial)) { return '' }
+    if ($serial -ceq $script:SavedUsbSerial) { return $serial }
+    $usb = @($script:ConnectedDevices | Where-Object { $_.Type -eq 'USB' -and $_.Serial -ceq $serial })
+    if ($usb.Count -eq 1) { return $serial }
+    return ''
+}
+
 function Select-PhoneByUser([string]$serial, [string]$label) {
-    # Empty serial = choose automatically (USB before Wi-Fi).
+    if ($script:DialogDepth -or $script:UiBusy -or $script:SessionEnding) { return }
+    # Revoke the old target before any event can issue another phone command.
     $script:PreferredSerial = $serial
     $script:ReselectPhone = $true
-    $script:LastBatteryCheck = [DateTime]::MinValue
-    $script:LastState = "retry"
+    Set-ActiveDevice $null
+    $script:LastState = 'retry'
+    $pending = T 'VerifyTarget' @($(if ($serial) { "$label [$serial]" } else { T 'MenuDevicesAuto' }))
+    Set-TrayState 'waiting' $pending
+    if ($script:RememberUsb) {
+        $script:SavedUsbSerial = Get-PersistentSelection
+        Save-MonitorConfig
+    }
     Request-StatusRefresh $false
-    $body = if ($serial) { T "DeviceSwitchedBody" @($label) } else { T "DeviceAutoBody" }
-    Show-Balloon (T "DeviceSwitchedTitle") $body ([System.Windows.Forms.ToolTipIcon]::Info)
 }
 
 function Set-ChargeLimit([int]$value, [bool]$notifyUser = $true) {
@@ -4652,9 +4815,12 @@ function Show-BatteryNow {
     if (-not (Get-RequiredSerial (T "BatPrefix"))) { return }
     $script:ConnectNotice = $false
     Stop-AsyncCalls 'battery'
-    $reply = Invoke-NamedOperation (T 'WaitBattery') { Invoke-AdbUtf8 "-s `"$($script:ActiveSerial)`" shell `"$($script:BatteryShellCmd)`"" 8000 }
-    Complete-BatteryRead $reply @{ Serial = $script:ActiveSerial; Generation = $script:Generation }
-    Show-Balloon (T "BatPrefix") $script:BatteryDetailText ([System.Windows.Forms.ToolTipIcon]::Info)
+    $ctx = @{ Serial = $script:ActiveSerial; Generation = $script:Generation }
+    $reply = Invoke-NamedOperation (T 'WaitBattery') { Invoke-AdbUtf8 "-s `"$($ctx.Serial)`" shell `"$($script:BatteryShellCmd)`"" 8000 }
+    if (-not (Test-CallTarget $ctx)) { return }
+    Complete-BatteryRead $reply $ctx
+    $icon = if ($script:LastBatInfo) { 'Info' } else { 'Warning' }
+    Show-Balloon (T "BatPrefix") $script:BatteryDetailText $icon
 }
 
 function Set-CrashWatch([bool]$on) {
@@ -4726,7 +4892,8 @@ function Update-UiLanguage {
         if ($wasOpen) { Show-Panel }
     }
     Update-BridgeStatusText $script:LastBridgeStatus
-    if ($script:LastBatInfo) { Add-BatteryTexts $script:LastBatInfo $script:ActiveSerial } else { $script:BatteryDetailText = T 'BatNoData' }
+    if ($script:LastBatInfo) { Add-BatteryTexts $script:LastBatInfo $script:ActiveSerial }
+    Set-BatteryDisplay $script:LastBatInfo
     if ($script:LastState -eq 'device') { Show-DeviceStatusText }
     elseif ($script:AdbProblem) { Set-TrayState 'problem' (T @{ missing = 'AdbMissingShort'; hung = 'AdbHungTray'; gave_up = 'AdbGaveUpShort' }[$script:AdbProblem]) }
     else { $view = Get-StateView $script:LastState $null; Set-TrayState $view.Icon $view.Text }
@@ -4767,7 +4934,7 @@ function Save-ChosenLog($ui) {
     $serial = Get-RequiredSerial (T 'AppLogTitle')
     if (-not $serial) { return }
     if ($pkg -notmatch '^[A-Za-z0-9_.]+$') { Show-AppMessage (T 'DiagBadPackage') (T 'DiagWindowTitle'); return }
-    Save-AppLogcat $serial $pkg
+    Save-AppLogcat $serial $pkg ($ui.Range.SelectedIndex -eq 0)
 }
 
 function Request-UserPackages($ui) {
@@ -5125,9 +5292,10 @@ function Update-PanelDevices($ui) {
     $ui.DeviceKey = $key
     $ui.Serials = @($devices | ForEach-Object { $_.Serial }) + ''
     $ui.Devices.Items.Clear()
-    foreach ($d in $devices) { [void]$ui.Devices.Items.Add("$($d.Model) ($($d.Type))") }
+    foreach ($d in $devices) { [void]$ui.Devices.Items.Add("$($d.Model) ($($d.Type)) [$($d.Serial)]") }
     [void]$ui.Devices.Items.Add($(if ($devices.Count) { T 'MenuDevicesAuto' } else { T 'StateNoPhone' }))
-    $ui.Devices.SelectedIndex = [Math]::Max(0, [array]::IndexOf([string[]]$ui.Serials, [string]$script:ActiveSerial))
+    $target = if ($script:ActiveSerial) { $script:ActiveSerial } else { $script:PreferredSerial }
+    $ui.Devices.SelectedIndex = [array]::IndexOf([string[]]$ui.Serials, [string]$target)
 }
 
 function Select-PanelDevice($ui) {
@@ -5208,6 +5376,7 @@ function Update-Panel($ui) {
     }
     # Diagnostics and "More" stay available without a phone.
     for ($i = 0; $i -lt 3; $i++) { $ui.MenuButtons[$i].Enabled = $ready }
+    $ui.MenuButtons[2].Enabled = $ready -or (Get-CommandState 'resume').Enabled
     if ($ready) { Update-PhoneBox $ui.Phone } else { Update-StepsBox $ui.Steps }
     Update-JobsBox $ui.Jobs
 }
@@ -5264,6 +5433,7 @@ function New-GeneralPage($ui) {
     $ui.Autostart = New-AppCheckBox (T 'MenuAutostart') (Test-WindowsAutostart)
     $ui.Toasts = New-AppCheckBox (T 'MenuToasts') $script:UseToasts
     $ui.Advanced = New-AppCheckBox (T 'SetAdvanced') $script:ShowAdvanced
+    $ui.RememberUsb = New-AppCheckBox (T 'RememberUsb') $script:RememberUsb
     # The chosen folder is shown even when its drive is not connected now, so that "Save" does not lose it.
     $ui.Results = New-AppTextBox (T 'SetResults') $(if ($script:ResultsDir) { $script:ResultsDir } else { Get-ResultsDirectory })
     $ui.Results.ReadOnly = $true
@@ -5282,7 +5452,7 @@ function New-GeneralPage($ui) {
     $ui.Results.Anchor = 'Left, Right'
     Add-GridRow $folder @($ui.Results, $pick)
     Add-SettingRow $page (T 'MenuLanguage') $ui.Language
-    foreach ($c in $ui.Autostart, $ui.Toasts, $ui.Advanced) { Add-GridRow $page @($c) -Span 2 }
+    foreach ($c in $ui.Autostart, $ui.Toasts, $ui.Advanced, $ui.RememberUsb) { Add-GridRow $page @($c) -Span 2 }
     Add-SettingRow $page (T 'SetResults') $folder
     return $page
 }
@@ -5311,14 +5481,27 @@ $script:ToolRows = @(@('Adb', 'adb', $true), @('Scrcpy', 'scrcpy', $false), @('F
 
 function Update-ToolRows($ui) {
     # State and version next to each tool. The searches look only at known folders and never ask anything.
-    [void](Test-AdbPresent)
-    [void](Find-Scrcpy $false)
-    [void](Find-Ffmpeg $false)
-    [void](Find-Aapt2)
-    [void](Find-Bundletool)
-    [void](Find-Gnirehtet)
+    $saved = @{}
+    $detected = @{}
     foreach ($row in $script:ToolRows) {
-        $path = [string](Get-Variable -Name "$($row[0])Path" -Scope Script -ValueOnly)
+        $saved[$row[0]] = Get-Variable -Name "$($row[0])Path" -Scope Script -ValueOnly
+    }
+    try {
+        $detected.Adb = if ([IO.File]::Exists($script:AdbPath)) { $script:AdbPath } else { Find-AdbPath }
+        [void](Find-Scrcpy $false)
+        [void](Find-Ffmpeg $false)
+        [void](Find-Aapt2)
+        [void](Find-Bundletool)
+        [void](Find-Gnirehtet)
+        foreach ($name in $saved.Keys) {
+            if ($name -ne 'Adb') { $detected[$name] = Get-Variable -Name "${name}Path" -Scope Script -ValueOnly }
+        }
+    } finally {
+        foreach ($name in $saved.Keys) { Set-Variable -Name "${name}Path" -Scope Script -Value $saved[$name] }
+    }
+    foreach ($row in $script:ToolRows) {
+        $path = [string]$detected[$row[0]]
+        if ($ui.ToolDraft.ContainsKey($row[0])) { $path = $ui.ToolDraft[$row[0]] }
         $version = Get-ToolVersion $path
         $label = $ui.Tools[$row[0]]
         if ($version -eq 'missing') {
@@ -5335,6 +5518,7 @@ function Update-ToolRows($ui) {
 function New-ToolsPage($ui) {
     $page = New-AppGrid @('120', '100%', 'auto') 'Top'
     $ui.Tools = @{}
+    $ui.ToolDraft = @{}
     $ui.Tip = New-Object System.Windows.Forms.ToolTip
     foreach ($row in $script:ToolRows) {
         $name = New-AppLabel $row[1]
@@ -5345,7 +5529,7 @@ function New-ToolsPage($ui) {
         $pick = New-AppButton (T 'ToolPick')
         $pick.AccessibleName = "$((T 'ToolPick').Replace('&', '')) $($row[1])"
         $pick.Tag = $row[0]
-        $pick.Add_Click({ param($s, $e) $tag = $s.FindForm().Tag; if (Select-ToolByUser ([string]$s.Tag)) { Update-ToolRows $tag } })
+        $pick.Add_Click({ param($s, $e) $tag = $s.FindForm().Tag; Select-ToolDraft $tag ([string]$s.Tag) })
         Add-GridRow $page @($name, $state, $pick)
     }
     $open = New-AppButton (T 'MenuOpenTools') 'Secondary' { Open-ToolsFolder }
@@ -5444,7 +5628,37 @@ function Show-SettingsPage($ui, [int]$index) {
     if ($index -eq 2 -and -not $ui.ToolsRead) { $ui.ToolsRead = $true; Update-ToolRows $ui }
 }
 
+function Select-ToolDraft($ui, [string]$name) {
+    $choice = $script:ToolChoices[$name]
+    if ($name -eq 'Adb') { $choice = @{Title='SelectAdbTitle'; Filter='SelectAdbFilter'} }
+    $chosen = Select-ExeManual (T $choice.Title) (T $choice.Filter) ''
+    if (-not $chosen) { return }
+    $ui.ToolDraft[$name] = $chosen
+    Update-ToolRows $ui
+}
+
+function Save-ToolDraft($ui) {
+    foreach ($name in $ui.ToolDraft.Keys) {
+        $path = $ui.ToolDraft[$name]
+        if (-not [IO.File]::Exists($path)) { Show-SaveWarning; continue }
+        Save-ToolPath $path (Get-Variable -Name "${name}ConfigFile" -Scope Script -ValueOnly)
+        if (-not $script:PathSaved) { continue }
+        if ($name -eq 'Adb') {
+            Stop-AdbReads
+            Stop-DeviceTracker
+            Stop-CrashWatcher
+            Clear-ActiveDevice
+            Set-AdbPath $path
+            $script:LastState = 'retry'
+            Request-StatusRefresh $true
+        } else { Set-Variable -Name "${name}Path" -Scope Script -Value $path }
+    }
+}
+
 function Save-SettingsForm($ui) {
+    Save-ToolDraft $ui
+    $script:RememberUsb = $ui.RememberUsb.Checked
+    $script:SavedUsbSerial = Get-PersistentSelection
     $script:ShowAdvanced = $ui.Advanced.Checked
     $script:ClassicMenu = $ui.Classic.Checked
     $script:AutoReconnectBridge = $ui.Bridge.Checked
@@ -5658,16 +5872,32 @@ function Push-FilesToPhone([string[]]$preselected = @()) {
     if ($serial -cne $script:ActiveSerial) { Show-Balloon (T "PushTitle") (T "PhoneChanged") ([System.Windows.Forms.ToolTipIcon]::Warning); return }
     $argList = @()
     $leafs = @()
+    $parts = @()
+    $directories = @()
     foreach ($f in $files) {
         $name = Split-Path ($f.TrimEnd('\')) -Leaf
         $leaf = $name
         # Two files with the same name from different folders: the second one gets a number.
         for ($n = 2; $leafs -contains $leaf; $n++) { $leaf = "$([IO.Path]::GetFileNameWithoutExtension($name)) ($n)$([IO.Path]::GetExtension($name))" }
         $leafs += $leaf
-        $argList += "-s `"$serial`" push `"$($f.TrimEnd('\'))`" `"/sdcard/Download/$leaf`""
+        # Never push into a user's existing path. Publish only after a successful transfer.
+        $part = '/sdcard/Download/.adb-monitor-' + [guid]::NewGuid().ToString('N') + '.part'
+        $parts += $part
+        $isDir = [IO.Directory]::Exists($f)
+        $directories += $isDir
+        $target = "/sdcard/Download/" + $leaf.Replace("'", "'\''")
+        $argList += "-s `"$serial`" push `"$($f.TrimEnd('\'))`" `"$part`""
+        if ($isDir) {
+            # Never merge a directory with an existing tree. Preserve incomplete folders.
+            $check = "[ -d '$part' ] && [ ! -e '$target' ]"
+        } else {
+            $bytes = [IO.FileInfo]::new($f).Length
+            $check = "[ -f '$part' ] && [ `$(stat -c %s '$part') = $bytes ] && [ ! -d '$target' ]"
+        }
+        $argList += "-s `"$serial`" shell `"$check && mv -f '$part' '$target' && echo ADB_MONITOR_PUBLISHED`""
     }
     try {
-        Start-AdbChain "push" $argList @{ Serial = $serial; Leafs = $leafs; Sources = $files } | Out-Null
+        Start-AdbChain "push" $argList @{ Serial = $serial; Leafs = $leafs; Sources = $files; Parts = $parts; Directories = $directories } '' $true | Out-Null
         Show-Balloon (T "PushTitle") (T "PushSending" @($files.Count)) ([System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
         Write-AppLog 'Copy to phone' $_
@@ -5678,10 +5908,11 @@ function Push-FilesToPhone([string[]]$preselected = @()) {
 # --- Screen recording made by the phone itself (up to 3 minutes, no extra tools) ---
 function Toggle-ScreenRecord {
     if ($script:ScreenRecProcess) { Stop-ScreenRecord $false; return }
+    if (Test-AsyncPending 'rec:*') { Show-BusyMessage; return }
     $serial = Get-RequiredSerial (T "RecTitle")
     if (-not $serial) { return }
     try {
-        $stamp  = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
+        $stamp = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss") + '_' + [guid]::NewGuid().ToString('N')
         $remote = "/sdcard/Download/_adb_rec_${stamp}.mp4"
         $local  = Join-Path (Get-ResultsDirectory) "ScreenRecord_$(Get-SafeFileName $script:ActiveModel)_${stamp}.mp4"
         $p = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" shell screenrecord --time-limit 180 `"$remote`"" -WindowStyle Hidden -PassThru
@@ -5703,7 +5934,8 @@ function Get-RecordingToStop {
     $ctx = @{
         Proc = $script:ScreenRecProcess; Serial = $script:ScreenRecSerial
         Remote = $script:ScreenRecRemotePath; Local = $script:ScreenRecLocalPath
-        Command = "-s `"$($script:ScreenRecSerial)`" shell `"" + 'pkill -2 screenrecord 2>/dev/null || kill -2 $(pidof screenrecord 2>/dev/null) 2>/dev/null' + '"'
+        # Only signal a recorder whose command line contains our unique output token.
+        Command = "-s `"$($script:ScreenRecSerial)`" shell `"" + ('for p in $(pidof screenrecord); do grep -Fq ''{0}'' /proc/$p/cmdline && kill -2 $p && exit 0; done; exit 1' -f $script:ScreenRecRemotePath) + '"'
     }
     $script:ScreenRecProcess    = $null
     $script:ScreenRecRemotePath = $null
@@ -5716,7 +5948,7 @@ function Close-ScreenRecord {
     # When the program closes: copying could take minutes, so the recording stays on the phone.
     if (-not $script:ScreenRecProcess) { return }
     $ctx = Get-RecordingToStop
-    [void](Invoke-AdbUtf8 $ctx.Command 3000)
+    if (-not $ctx.Proc.HasExited) { [void](Invoke-AdbUtf8 $ctx.Command 3000) }
     Stop-ToolProcess $ctx.Proc
     Write-AppLog "Recording kept on phone: $($ctx.Remote)"
 }
@@ -5726,10 +5958,31 @@ function Stop-ScreenRecord([bool]$autoStopped = $false) {
     $ctx = Get-RecordingToStop
     if (-not $autoStopped) { Show-Balloon (T "RecTitle") (T "RecStopping") ([System.Windows.Forms.ToolTipIcon]::Info) }
     $key = "rec:$($ctx.Remote)"
+    if ($autoStopped -or ($ctx.Proc -and $ctx.Proc.HasExited)) {
+        Start-DelayedCall "${key}:pull" 250 { param($reply, $ctx) Start-RecordingPull $ctx } $ctx
+        return
+    }
     if (-not (Start-AdbAsync $key $ctx.Command 4000 {
         param($reply, $ctx)
-        Start-DelayedCall "rec:$($ctx.Remote):pull" 1500 { param($reply, $ctx) Start-RecordingPull $ctx } $ctx
-    } $ctx)) { Start-RecordingPull $ctx }
+        $ctx.Deadline = (Get-Date).AddSeconds(6)
+        Wait-RecordingExit $ctx
+    } $ctx)) { Wait-RecordingExit $ctx }
+}
+
+function Wait-RecordingExit($ctx) {
+    if ($ctx.Proc.HasExited) { Start-RecordingPull $ctx; return }
+    if ($ctx.Deadline -and (Get-Date) -lt $ctx.Deadline) {
+        Start-DelayedCall "rec:$($ctx.Remote):wait" 300 { param($reply, $ctx) Wait-RecordingExit $ctx } $ctx
+        return
+    }
+    # Keep the original process under observation if Android refused the signal.
+    if (-not $script:ScreenRecProcess) {
+        $script:ScreenRecProcess = $ctx.Proc
+        $script:ScreenRecRemotePath = $ctx.Remote
+        $script:ScreenRecLocalPath = $ctx.Local
+        $script:ScreenRecSerial = $ctx.Serial
+    } else { $ctx.Proc.Dispose() }
+    Complete-Job (T 'RecErrTitle') (T 'RecPullKept' @((T 'NotVerified'), $ctx.Remote)) 'warn' '' $ctx.Serial
 }
 
 function Start-RecordingPull($ctx) {
@@ -5747,6 +6000,7 @@ function Get-PhoneWifiAddress([string]$serial) {
     # The Wi-Fi interface first: with mobile data or a VPN on, the first address of "ip route" is often another one.
     $addr = Invoke-Adb "-s `"$serial`" shell ip -f inet addr show wlan0" 4000
     if ($addr -match 'inet\s+(\d+\.\d+\.\d+\.\d+)/') { return $matches[1] }
+    if ($script:UiCancelled) { return $null }
     $route = Invoke-Adb "-s `"$serial`" shell ip route" 4000
     if ($route -match '(?m)dev\s+(wlan|swlan|wifi)\S*.*?src\s+(\d+\.\d+\.\d+\.\d+)') { return $matches[2] }
     return $null
@@ -5758,6 +6012,13 @@ function Connect-AdbWifi {
         Show-Balloon "ADB Wi-Fi" (T "WifiNeedUsb") ([System.Windows.Forms.ToolTipIcon]::Warning)
         return
     }
+    if ($script:TcpOwner -and $script:TcpOwner -cne $target) {
+        if (-not (Confirm-SafeAction (T 'WifiRecovered' @($script:TcpOwner)) 'ADB Wi-Fi')) { return }
+        $script:TcpOwner = ''
+        $script:TcpEndpoint = ''
+        Save-MonitorConfig
+    }
+    if (-not (Confirm-SafeAction (T 'WifiRisk' @($target)) 'ADB Wi-Fi') -or $target -cne $script:ActiveSerial) { return }
     Invoke-NamedOperation (T 'WaitWifi') {
         $ip = Get-PhoneWifiAddress $target
         if (-not $ip) { Show-Balloon "ADB Wi-Fi" (T "WifiNoIp") ([System.Windows.Forms.ToolTipIcon]::Warning); return }
@@ -5765,13 +6026,16 @@ function Connect-AdbWifi {
             Show-Balloon 'ADB Wi-Fi' (T 'NotVerified') ([Windows.Forms.ToolTipIcon]::Warning)
             return
         }
-        Wait-UiDelay 1500
+        $script:TcpEndpoint = "$ip" + ':5555'
+        $script:TcpOwner = $target
+        Save-MonitorConfig
+        if (-not (Wait-UiDelay 1500)) { Show-Balloon 'ADB Wi-Fi' (T 'WifiUnconfirmed') 'Warning'; return }
         $res = Invoke-Adb "connect $ip`:5555" 6000 $true
         if ($res -match '^(already )?connected to') {
             Show-Balloon (T "WifiConnTitle") (T "WifiConnBody" @($ip)) ([System.Windows.Forms.ToolTipIcon]::Info)
             Request-StatusRefresh $false
         } else {
-            Show-Balloon (T "WifiErrTitle") (T "WifiErrBody" @($ip, (Format-ShortText $res 120))) ([System.Windows.Forms.ToolTipIcon]::Error)
+            Show-Balloon (T "WifiErrTitle") ((T "WifiErrBody" @($ip, (Format-ShortText $res 120))) + " " + (T "WifiUnconfirmed")) ([System.Windows.Forms.ToolTipIcon]::Error)
         }
     }
 }
@@ -5779,7 +6043,8 @@ function Connect-AdbWifi {
 function Disconnect-WifiCommand {
     # Also switches adbd back to USB mode, so port 5555 does not stay open on the phone's network
     $ok = Invoke-NamedOperation (T 'WaitWifi') { Disconnect-AdbWifiSecure }
-    Show-CommandResult $ok 'ADB Wi-Fi' (T 'WifiDisconnBody')
+    if ($ok) { Show-CommandResult $true 'ADB Wi-Fi' (T 'WifiDisconnBody') }
+    else { Show-Balloon 'ADB Wi-Fi' (T 'WifiUnconfirmed') 'Warning' }
     Request-StatusRefresh $false
 }
 
@@ -5880,39 +6145,36 @@ function Pair-AdbWifi11([string]$prefillAddress = "") {
 }
 
 # --- App manager: one reading of the phone's app lists, a table and the actions on one app ---
-$script:AppListCmd = 'echo ===ALL===; pm list packages --user 0 -u; echo ===INST===; pm list packages --user 0; echo ===SYS===; pm list packages --user 0 -s; echo ===DIS===; pm list packages --user 0 -d; echo ===END==='
+$script:AppListCmd = 'echo ===ALL=== && pm list packages --user 0 -u && echo ===INST=== && pm list packages --user 0 && echo ===SYS=== && pm list packages --user 0 -s && echo ===DIS=== && pm list packages --user 0 -d && echo ===END==='
 
 function ConvertFrom-PackageSection([string]$text) {
     $set = New-Object 'System.Collections.Generic.HashSet[string]'
-    foreach ($line in ($text -split "`r?`n")) { if ($line.Trim() -match '^package:(\S+)$') { [void]$set.Add($matches[1]) } }
+    foreach ($line in ($text -split "`r?`n")) {
+        if (-not $line.Trim()) { continue }
+        if ($line.Trim() -notmatch '^package:([a-zA-Z0-9_.]+)$') { return $null }
+        [void]$set.Add($matches[1])
+    }
     return , $set
 }
 
 function ConvertFrom-AppListText([string]$text) {
     # $null when the answer is not complete: a cut-off list would show installed apps as removed.
-    if ($text -notmatch '===END===') { return $null }
-    $all = ConvertFrom-PackageSection (Get-MarkedSection $text 'ALL')
-    $installed = ConvertFrom-PackageSection (Get-MarkedSection $text 'INST')
-    $system = ConvertFrom-PackageSection (Get-MarkedSection $text 'SYS')
-    $disabled = ConvertFrom-PackageSection (Get-MarkedSection $text 'DIS')
-    if ($installed.Count -eq 0 -or -not $all.IsSupersetOf($installed)) { return $null }
+    if ($text -notmatch '(?s)^\s*===ALL===(.*?)===INST===(.*?)===SYS===(.*?)===DIS===(.*?)===END===\s*$') { return $null }
+    $sections = $matches
+    $all = ConvertFrom-PackageSection $sections[1]
+    $installed = ConvertFrom-PackageSection $sections[2]
+    $system = ConvertFrom-PackageSection $sections[3]
+    $disabled = ConvertFrom-PackageSection $sections[4]
+    if (-not $installed.Count -or $null -eq $system -or $null -eq $disabled -or $null -eq $all) { return $null }
+    if (-not $all.IsSupersetOf($installed) -or -not $all.IsSupersetOf($system) -or -not $installed.IsSupersetOf($disabled)) { return $null }
+    if ($null -eq $script:UadList) { [void](Import-UadList) }
     $apps = foreach ($pkg in ($all | Sort-Object)) {
         $state = if (-not $installed.Contains($pkg)) { 'removed' } elseif ($disabled.Contains($pkg)) { 'disabled' } else { 'enabled' }
-        @{ Pkg = $pkg; State = $state; System = $system.Contains($pkg); Name = [string]$script:AppLabels[$pkg]; Risk = (Get-PackageRisk $pkg).Level; Info = '' }
+        $entry = $script:UadList[$pkg]
+        @{ Pkg = $pkg; State = $state; System = $system.Contains($pkg); Name = [string]$script:AppLabels[$pkg]
+           Risk = (Get-PackageRisk $pkg -entry $entry).Level; Info = [string]$entry.Description }
     }
-    foreach ($app in $apps) { $u = Get-UadEntry $app.Pkg; if ($u) { $app.Info = [string]$u.Description } }
     return , @($apps)
-}
-
-function Test-AppCategory($app, [int]$category) {
-    switch ($category) {
-        0 { return ($app.State -ne 'removed' -and -not $app.System) }
-        1 { return ($app.State -ne 'removed' -and $app.System) }
-        2 { return ($app.State -eq 'disabled') }
-        3 { return ($app.State -ne 'removed') }
-        4 { return ($app.State -eq 'removed') }
-    }
-    return $false
 }
 
 function Select-Apps([object[]]$apps, [int]$category, [string]$query) {
@@ -5921,7 +6183,11 @@ function Select-Apps([object[]]$apps, [int]$category, [string]$query) {
     $found = New-Object System.Collections.Generic.List[object]
     $cmp = [System.StringComparison]::OrdinalIgnoreCase
     foreach ($a in $apps) {
-        if (-not (Test-AppCategory $a $category)) { continue }
+        if (($category -eq 0 -and ($a.System -or $a.State -eq 'removed')) -or
+            ($category -eq 1 -and (-not $a.System -or $a.State -eq 'removed')) -or
+            ($category -eq 2 -and $a.State -ne 'disabled') -or
+            ($category -eq 3 -and $a.State -eq 'removed') -or
+            ($category -eq 4 -and $a.State -ne 'removed') -or $category -notin 0,1,2,3,4) { continue }
         if ($q -and $a.Pkg.IndexOf($q, $cmp) -lt 0 -and $a.Name.IndexOf($q, $cmp) -lt 0 -and $a.Info.IndexOf($q, $cmp) -lt 0) { continue }
         $found.Add($a)
     }
@@ -6060,7 +6326,7 @@ function Update-AppDetails($ui) {
     $ui.Title.Text = if ($app.Name) { "$($app.Name) $([char]0x00B7) $($app.Pkg)" } else { $app.Pkg }
     $risk = Get-PackageRisk $app.Pkg
     $ui.Info.Text = ((@($risk.Reason, (Get-PackageInfoLine $app.Pkg)) | Where-Object { $_ }) -join ' ')
-    Request-AppVersion $ui $app
+    if ($usable) { Request-AppVersion $ui $app }
 }
 
 function Request-AppVersion($ui, $app) {
@@ -6075,21 +6341,44 @@ function Request-AppVersion($ui, $app) {
     } @{ Ui = $ui; App = $app })
 }
 
+function Start-AppListParse($reply, $ui) {
+    if (-not $reply.Success -or $ui.Form.IsDisposed) { Complete-AppList $reply $ui; return }
+    # Bind input as data. The worker only receives the parser and read-only snapshots, never controls.
+    $code = 'param($data)' + "`n"
+    foreach ($name in 'ConvertFrom-PackageSection','ConvertFrom-AppListText','Get-PackageRisk','T') {
+        $code += "function $name {" + (Get-Item "function:$name").Definition + "}`n"
+    }
+    $code += '$script:UadList=$data.Uad; $script:AppLabels=$data.Labels; $script:CriticalPackages=$data.Critical; $script:WarnPackagePatterns=$data.Warn; $script:Strings=$data.Strings; $script:Lang=$data.Lang; @{ Apps = ConvertFrom-AppListText $data.Text }'
+    $data = @{ Text = $reply.Output; Uad = $script:UadList; Labels = $script:AppLabels; Critical = $script:CriticalPackages
+               Warn = $script:WarnPackagePatterns; Strings = $script:Strings; Lang = $script:Lang }
+    if (-not (Start-ScriptAsync 'apps-parse' $code 20000 {
+        param($result, $ctx)
+        if ($result.Success) { $result.Parsed = $true; $result.Apps = $result.Items[0].Apps }
+        Complete-AppList $result $ctx.Ui
+    } @{ Ui = $ui } $data)) { Complete-AppList (New-AdbReply $false '' (T 'ReadInterrupted')) $ui }
+}
+
 function Request-AppList($ui) {
+    if ($ui.Busy) { return }
+    $script:ReadingApps = $ui
     $ui.Busy = $true
     $ui.Refresh.Enabled = $false
     Set-AppManagerStatus $ui (T 'AppMgrLoading') 'Muted'
     Update-AppDetails $ui
-    if (-not (Start-AdbAsync 'apps' "-s `"$($ui.Serial)`" shell `"$($script:AppListCmd)`"" 20000 { param($reply, $ctx) Complete-AppList $reply $ctx.Ui } @{ Ui = $ui })) {
+    if (-not (Start-AdbAsync 'apps' "-s `"$($ui.Serial)`" shell `"$($script:AppListCmd)`"" 20000 { param($reply, $ctx) Start-AppListParse $reply $ctx.Ui } @{ Ui = $ui })) {
         Complete-AppList (New-AdbReply $false '' (T 'NoAdbConnected')) $ui
     }
 }
 
 function Complete-AppList($reply, $ui) {
+    if ($script:ReadingApps -eq $ui) { $script:ReadingApps = $null }
     if ($ui.Form.IsDisposed) { return }
     $ui.Busy = $false
     $ui.Refresh.Enabled = $true
-    $apps = if ($reply.Success) { ConvertFrom-AppListText $reply.Output } else { $null }
+    $apps = $null
+    if ($reply.Success) {
+        if ($reply.Parsed) { $apps = $reply.Apps } else { $apps = ConvertFrom-AppListText $reply.Output }
+    }
     if ($null -eq $apps) {
         # The previous list stays visible, but nothing can be done with outdated data.
         $ui.Failed = $true
@@ -6207,7 +6496,10 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     $ui = $form.Tag
     $ui.List.Add_RetrieveVirtualItem({ param($s, $e) $e.Item = New-AppRow $s.FindForm().Tag.Shown[$e.ItemIndex] })
     $ui.List.Add_SelectedIndexChanged({ Update-AppDetails $ui })
-    $ui.Search.Add_TextChanged({ Update-AppFilter $ui })
+    $filterTimer = New-Object Windows.Forms.Timer
+    $filterTimer.Interval = 150
+    $filterTimer.Add_Tick({ $filterTimer.Stop(); Update-AppFilter $ui })
+    $ui.Search.Add_TextChanged({ $filterTimer.Stop(); $filterTimer.Start() })
     $ui.Category.Add_SelectedIndexChanged({ Update-AppFilter $ui })
     $ui.Refresh.Add_Click({ Request-AppList $ui })
     $ui.Uad.Add_Click({ Update-UadList; Update-AppRisks $ui })
@@ -6218,7 +6510,7 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     })
     $form.Add_Shown({ [void]$ui.Search.Focus(); Request-AppList $ui })
     try { [void](Show-AppDialog $form) }
-    finally { Stop-AsyncCalls 'app*'; $form.Dispose() }
+    finally { $filterTimer.Dispose(); $script:ReadingApps = $null; Stop-AsyncCalls 'app*'; $form.Dispose() }
 }
 
 # --- Screenshot, APK selection, video conversion, phone information, APK export ---
@@ -6461,6 +6753,8 @@ function Export-PackageApk([string]$serial, [string]$pkg) {
 function Clear-PhoneAppCaches {
     $serial = Get-RequiredSerial (T "TrimCacheTitle")
     if (-not $serial) { return }
+    if (-not (Confirm-SafeAction (T 'ClearCacheAsk' @($script:ActiveModel, $serial)) (T 'TrimCacheTitle'))) { return }
+    if ($serial -cne $script:ActiveSerial) { return }
     $res = Invoke-NamedOperation (T "TrimCacheRunning") { Invoke-AdbUtf8 "-s `"$serial`" shell pm trim-caches 999999999999" 30000 }
     $text = "$($res.Output) $($res.Error)"
     if ($res.Success -and $text -notmatch 'Exception|Error|Permission denied') { Complete-Job (T "TrimCacheTitle") (T "TrimCacheDone") }
@@ -6670,12 +6964,34 @@ function Expand-UpdatePackage([string]$package, [string]$dir) {
     return $stage
 }
 
+function Get-UpdateHashes([string]$stagedScript) {
+    $dir = Split-Path -Parent $stagedScript
+    $hashes = @{ 'adb_monitor.ps1' = (Get-FileHash -LiteralPath $stagedScript -Algorithm SHA256).Hash }
+    $manifest = @{}
+    foreach ($line in [IO.File]::ReadLines($stagedScript)) {
+        if ($line -match '^# ADB-Payload ([A-Fa-f0-9]{64}) (.+)$') {
+            if ($manifest.ContainsKey($matches[2])) { throw (T 'UpdInvalidFile') }
+            $manifest[$matches[2]] = $matches[1]
+        }
+    }
+    foreach ($name in 'INSTRUKCJA.txt','README_EN.txt','CHANGELOG.md','Uninstall_ADB_Monitor.bat','ADB_Monitor.exe',
+    'tools\README_TOOLS.txt','icons\connected-error.ico','icons\usb-connected-256.ico',
+    'icons\usb-disconnected-256.ico','icons\usb-disconnected-256_2.ico') {
+        $path = Join-Path $dir $name
+        if (-not [IO.File]::Exists($path)) { throw (T 'UpdInvalidFile') }
+        $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        if ($digest -ne $manifest[$name]) { throw (T 'UpdHashMismatch') }
+        $hashes[$name] = $digest
+    }
+    return $hashes
+}
+
 function Test-UpdateSignature([string]$stagedScript) {
-    # A signed installation only accepts an update signed by the same certificate
-    $current = Get-AuthenticodeSignature -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue
-    if (-not $current -or $current.Status -ne 'Valid' -or -not $current.SignerCertificate) { return $true }
-    $new = Get-AuthenticodeSignature -LiteralPath $stagedScript -ErrorAction SilentlyContinue
-    return ($new -and $new.Status -eq 'Valid' -and $new.SignerCertificate -and $new.SignerCertificate.Thumbprint -eq $current.SignerCertificate.Thumbprint)
+    $current = Get-AuthenticodeSignature -LiteralPath $PSCommandPath -ErrorAction Stop
+    $new = Get-AuthenticodeSignature -LiteralPath $stagedScript -ErrorAction Stop
+    if ($current.Status -eq 'NotSigned') { return ($new.Status -in 'Valid','NotSigned') }
+    if ($current.Status -ne 'Valid' -or -not $current.SignerCertificate) { return $false }
+    return ($new.Status -eq 'Valid' -and $new.SignerCertificate -and $new.SignerCertificate.Thumbprint -eq $current.SignerCertificate.Thumbprint)
 }
 
 # Runs after this program has closed. Only a new copy that signals readiness commits the replaced files.
@@ -6696,15 +7012,23 @@ try {
     # Nothing is replaced while the previous copy still runs.
     $parent = Get-Process -Id $plan.ParentPid -ErrorAction SilentlyContinue
     if ($parent -and -not $parent.WaitForExit($plan.WaitMs)) { $oldRunning = $true; throw $plan.StillRunning }
+    if ($plan.Marker) {
+        if ([IO.File]::Exists($plan.Marker)) { throw 'Unfinished update' }
+        [IO.File]::WriteAllText($plan.Marker, $backup)
+        $ownsMarker = $true
+    }
     foreach ($name in 'INSTRUKCJA.txt','README_EN.txt','CHANGELOG.md','Uninstall_ADB_Monitor.bat','ADB_Monitor.exe',
         'tools\README_TOOLS.txt','icons\connected-error.ico','icons\usb-connected-256.ico',
         'icons\usb-disconnected-256.ico','icons\usb-disconnected-256_2.ico','adb_monitor.ps1') {
         $src = Join-Path $plan.StageDir $name
-        if (-not [IO.File]::Exists($src)) { continue }
+        if (-not [IO.File]::Exists($src)) {
+            if ($plan.Hashes) { throw "Missing payload: $name" }
+            continue
+        }
         $dest = Join-Path $plan.TargetDir $name
         if ($name -eq 'adb_monitor.ps1') { $dest = $plan.TargetScript }
         $folder = [IO.Path]::GetDirectoryName($dest)
-        if (-not [IO.Directory]::Exists($folder)) { continue }
+        if (-not [IO.Directory]::Exists($folder)) { [void][IO.Directory]::CreateDirectory($folder) }
         if ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected target link' }
         $saved = Join-Path $backup ([IO.Path]::GetFileName($name))
         $exists = [IO.File]::Exists($dest)
@@ -6712,6 +7036,7 @@ try {
         $tmp = "$dest.$([guid]::NewGuid().ToString('N')).tmp"
         try {
             [IO.File]::Copy($src,$tmp)
+            if ($plan.Hashes -and (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $plan.Hashes.$name) { throw "Changed payload: $name" }
             if ($exists) { [IO.File]::Replace($tmp,$dest,"$tmp.old") }
             else { [IO.File]::Move($tmp,$dest) }
             $changed.Push(@{Dest=$dest; Backup=$saved; Existed=$exists})
@@ -6724,6 +7049,7 @@ try {
     while (-not $ready.WaitOne(250)) {
         if ($child.HasExited -or ((Get-Date)-$child.StartTime).TotalSeconds -gt 60) { throw 'No startup confirmation' }
     }
+    if ($ownsMarker) { [IO.File]::Delete($plan.Marker) }
 } catch {
     $why = $_.Exception.Message
     if ($child -and -not $child.HasExited) { $child.Kill(); [void]$child.WaitForExit(5000) }
@@ -6734,6 +7060,7 @@ try {
             else { [IO.File]::Delete($entry.Dest) }
         } catch { $restored = $false; $why += " " + $_.Exception.Message }
     }
+    if ($restored -and $ownsMarker) { [IO.File]::Delete($plan.Marker) }
     if ($plan.LogFile) { try { [IO.File]::AppendAllText($plan.LogFile, "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') Update $($plan.NewVer) not applied: $why`r`n") } catch { $why += ' (log)' } }
     if ($restored -and -not $oldRunning) { Start-Process -FilePath $psExe -ArgumentList $launch -WindowStyle Hidden }
     Add-Type -AssemblyName System.Windows.Forms
@@ -6750,11 +7077,12 @@ if ((Get-ItemProperty $regPath -ErrorAction SilentlyContinue).InstallLocation -e
 Remove-Item -LiteralPath $plan.CleanupDir -Recurse -Force -ErrorAction SilentlyContinue
 '@
 
-function Start-UpdateHelper([string]$stage, [string]$root, [string]$version) {
+function Start-UpdateHelper([string]$stage, [string]$root, [string]$version, [hashtable]$hashes) {
     # The plan is JSON: immune to drive-root trailing backslashes like E:\ and spaces
     $plan = Join-Path $root "update_plan.json"
     @{
         ParentPid = $PID; WaitMs = 30000; StageDir = $stage; TargetDir = $PSScriptRoot; TargetScript = $PSCommandPath
+        Hashes = $hashes; Marker = (Join-Path $PSScriptRoot '.adb-monitor-update')
         NewVer = $version; CleanupDir = $root; LogFile = (Get-AppLogPath)
         FailTitle = (T "UpdTitle"); FailBody = (T "UpdCopyFailed"); StillRunning = (T 'UpdStillRunning')
     } | ConvertTo-Json -Depth 2 | Set-Content -LiteralPath $plan -Force -Encoding UTF8
@@ -6774,10 +7102,11 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
         $package = Save-UpdatePackage $downloadUrl $assetName $expectedSha256 $root
         $stage = Expand-UpdatePackage $package $root
         $staged = Join-Path $stage "adb_monitor.ps1"
+        $hashes = Get-UpdateHashes $staged
         if (-not (Test-UpdateSignature $staged)) { throw (T "UpdSignatureMismatch") }
         if (-not (Test-UpdateScript $staged $newVersion)) { throw (T 'UpdInvalidFile') }
         if (Test-UpdateBusy) { throw (Get-BusyText) }
-        Start-UpdateHelper $stage $root $newVersion
+        Start-UpdateHelper $stage $root $newVersion $hashes
         Show-Balloon (T "UpdApplyingTitle" @($newVersion)) (T "UpdApplyingBody" @($newVersion)) ([System.Windows.Forms.ToolTipIcon]::Info)
         Close-AppCleanly
     } catch {
@@ -6915,23 +7244,29 @@ function Toggle-LiveLogcat {
     $serial = Get-RequiredSerial (T "LiveLogTitle")
     if (-not $serial) { return }
     try {
-        $id = [guid]::NewGuid().ToString('N')
-        $raw = Join-Path $env:TEMP "adb_monitor_logcat_$id.raw"
-        $err = Join-Path $env:TEMP "adb_monitor_logcat_$id.err"
-        $final = Get-LogFilePath 'Logcat_Live'
-        $header = Get-DeviceLogHeader $serial (T "LiveLogHdr")
-        # The log buffer on the phone is not cleared: other tools may still need it.
-        $script:LogcatProcess    = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" logcat -T 1 -v threadtime" -RedirectStandardOutput $raw -RedirectStandardError $err -WindowStyle Hidden -PassThru
-        $script:LogcatRawFile    = $raw
-        $script:LogcatErrFile    = $err
-        $script:LogcatFinalFile  = $final
-        $script:LogcatHeaderText = $header
-        $script:LogcatStarted    = Get-Date
+        $header = Get-DeviceLogHeader $serial (T 'LiveLogHdr')
+        if ($serial -cne $script:ActiveSerial -or $script:UiCancelled) { return }
+        Start-LiveSegment $serial $header
         Show-Balloon (T "LiveLogStartedTitle") (T "LiveLogStartedBody") ([System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
         Write-AppLog 'Live log' $_
         Show-Balloon (T "LiveLogErrTitle") $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
     }
+}
+
+function Start-LiveSegment([string]$serial, [string]$header) {
+    $id = [guid]::NewGuid().ToString('N')
+    $final = Get-LogFilePath "Logcat_Live_$($id.Substring(0,8))"
+    $raw = "$final.raw"
+    $err = "$final.err"
+    [IO.File]::WriteAllText("$raw.info", $header)
+    $script:LogcatSerial = $serial
+    $script:LogcatProcess    = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" logcat -T 1 -v threadtime" -RedirectStandardOutput $raw -RedirectStandardError $err -WindowStyle Hidden -PassThru
+    $script:LogcatRawFile    = $raw
+    $script:LogcatErrFile    = $err
+    $script:LogcatFinalFile  = $final
+    $script:LogcatHeaderText = $header
+    $script:LogcatStarted    = Get-Date
 }
 
 function Join-LogFile([string]$rawFile, [string]$headerText, [string]$finalFile) {
@@ -6951,25 +7286,42 @@ function Join-LogFile([string]$rawFile, [string]$headerText, [string]$finalFile)
     } finally { Remove-FileQuiet @($part) }
 }
 
-function Stop-LiveLogcat([bool]$autoStopped = $false) {
-    $raw = $script:LogcatRawFile
-    $final = $script:LogcatFinalFile
+function Complete-LiveSegment($ctx, [bool]$saved) {
+    if (-not $saved -or -not [IO.File]::Exists($ctx.Final)) {
+        Complete-Job (T 'LiveLogSaveErrTitle') (T 'RecoveryLog' @($ctx.Raw)) 'error' $ctx.Raw $ctx.Serial
+        return
+    }
+    Remove-FileQuiet @($ctx.Raw, "$($ctx.Raw).info")
+    $body = @((Split-Path $ctx.Final -Leaf), (Format-FileSize ([IO.FileInfo]::new($ctx.Final).Length)), (Split-Path (Split-Path $ctx.Final -Parent) -Leaf))
+    if ($ctx.Rotate) { Add-JobResult (T 'LogcatSavedBody' $body) 'ok' $ctx.Final $ctx.Serial; return }
+    if ($ctx.Auto) { Complete-Job (T 'LiveLogStoppedTitle') (T 'LiveLogStoppedBody' $body) 'warn' $ctx.Final $ctx.Serial; return }
+    Complete-Job (T 'LiveLogSavedTitle') (T 'LogcatSavedBody' $body) 'ok' $ctx.Final $ctx.Serial
+    Show-SavedLogInExplorer $ctx.Final
+}
+
+function Stop-LiveLogcat([bool]$autoStopped = $false, [bool]$rotate = $false) {
+    $ctx = @{ Raw = $script:LogcatRawFile; Final = $script:LogcatFinalFile; Header = $script:LogcatHeaderText
+              Serial = $script:LogcatSerial; Auto = $autoStopped; Rotate = $rotate; Failure = (T 'NotVerified') }
     $errFile = $script:LogcatErrFile
-    $header = $script:LogcatHeaderText
     Stop-ToolProcess $script:LogcatProcess
-    foreach ($name in 'Process', 'RawFile', 'ErrFile', 'FinalFile', 'HeaderText', 'Started') { Set-Variable -Name "Logcat$name" -Value $null -Scope Script }
-    try {
-        Join-LogFile $raw $header $final
-        Remove-FileQuiet @($raw)
-        $body = @((Split-Path $final -Leaf), (Format-FileSize ([IO.FileInfo]::new($final).Length)), (Split-Path (Split-Path $final -Parent) -Leaf))
-        if ($autoStopped) { Complete-Job (T "LiveLogStoppedTitle") (T "LiveLogStoppedBody" $body) 'warn' $final; return }
-        Complete-Job (T "LiveLogSavedTitle") (T "LogcatSavedBody" $body) 'ok' $final
-        Show-SavedLogInExplorer $final
-    } catch {
-        # The only copy of the data stays in the temporary folder.
-        Write-AppLog "Live log retained: $raw" $_
-        Complete-Job (T "LiveLogSaveErrTitle") (T "RecoveryLog" @($raw)) 'error' $raw
-    } finally { Remove-FileQuiet @($errFile) }
+    foreach ($name in 'Process','RawFile','ErrFile','FinalFile','HeaderText','Started','Serial') { Set-Variable -Name "Logcat$name" -Value $null -Scope Script }
+    Remove-FileQuiet @($errFile)
+    if ($script:SessionEnding -or $script:ExitRequested) {
+        # The raw log and its header already live together in the selected results directory.
+        Write-AppLog "Live log retained: $($ctx.Raw)"
+        return
+    }
+    if (-not $ctx.Final -or -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($ctx.Final))) {
+        Complete-LiveSegment $ctx $false
+        return
+    }
+    $code = 'param($data) function T { $data.Failure } function Remove-FileQuiet($paths) { foreach ($p in $paths) { [IO.File]::Delete($p) } } ' +
+        'function Join-LogFile {' + (Get-Item function:Join-LogFile).Definition + '}; Join-LogFile $data.Raw $data.Header $data.Final; "saved"'
+    if (-not (Start-ScriptAsync "log-save:$($ctx.Raw)" $code 120000 {
+        param($reply, $ctx)
+        Complete-LiveSegment $ctx ($reply.Success -and $reply.Items -contains 'saved')
+    } $ctx $ctx)) { Complete-LiveSegment $ctx $false }
+    if ($rotate -and $script:ActiveSerial -ceq $ctx.Serial) { Start-LiveSegment $ctx.Serial $ctx.Header }
 }
 
 # --- Kernel log and the full bug report ---
@@ -7029,6 +7381,10 @@ function Complete-Bugreport($run) {
 function Check-BackgroundLogs {
     # Live log and phone recording may end by themselves (phone unplugged, time limit).
     if ($script:LogcatProcess -and $script:LogcatProcess.HasExited) { Stop-LiveLogcat $true }
+    elseif ($script:LogcatProcess -and $script:LogcatRawFile -and [IO.File]::Exists($script:LogcatRawFile) -and
+            [IO.FileInfo]::new($script:LogcatRawFile).Length -ge 64MB -and -not (Test-AsyncPending 'log-save:*')) {
+        Stop-LiveLogcat $false $true
+    }
     if ($script:ScreenRecProcess -and $script:ScreenRecProcess.HasExited) { Stop-ScreenRecord $true }
 }
 
@@ -7060,7 +7416,7 @@ function New-ToolStartInfo([string]$exe, [string]$arguments, [string]$workDir = 
 }
 
 function Invoke-ToolCapture([string]$exe, [string]$arguments, [int]$timeoutMs = 15000, [string]$workDir = "") {
-    $res = @{ ExitCode = $null; Text = ""; TimedOut = $false }
+    $res = @{ ExitCode = $null; Text = ""; TimedOut = $false; Cancelled = $false }
     $p = $null
     try {
         $p = [System.Diagnostics.Process]::Start((New-ToolStartInfo $exe $arguments $workDir))
@@ -7068,7 +7424,8 @@ function Invoke-ToolCapture([string]$exe, [string]$arguments, [int]$timeoutMs = 
         $errTask = $p.StandardError.ReadToEndAsync()
         if (Wait-UiOperation $p $timeoutMs -Process) { $res.ExitCode = $p.ExitCode }
         else {
-            $res.TimedOut = $true
+            $res.Cancelled = $script:UiCancelled
+            $res.TimedOut = -not $res.Cancelled
             try { $p.Kill() } catch { Write-AppLog "Stop $exe" $_ }
         }
         $res.Text = ((Get-TaskText $outTask 2000) + "`n" + (Get-TaskText $errTask 1000)).Trim()
@@ -7085,8 +7442,57 @@ function Start-HiddenTool([string]$exe, [string]$arguments, [string]$workDir = "
 
 function Stop-ToolProcess($p) {
     if (-not $p) { return }
-    try { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(3000) | Out-Null } } catch { Write-AppLog 'Stop program' $_ }
+    try { if (-not $p.HasExited) { $p.Kill(); if (-not $script:SessionEnding) { [void]$p.WaitForExit(3000) } } } catch { Write-AppLog 'Stop program' $_ }
     $p.Dispose()
+}
+
+# Drain both streams continuously without keeping hours of diagnostic output in memory.
+# A job object is used only for converters. Never attach a shared adb server to this job.
+function Initialize-ToolRuntime {
+    if ('AdbMonitor.ToolRuntime' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.Threading.Tasks;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace AdbMonitor {
+    public static class ToolRuntime {
+        public static async Task<string> Drain(StreamReader reader) {
+            var tail = new StringBuilder(32768);
+            var buffer = new char[4096];
+            try {
+                int n;
+                while ((n = await reader.ReadAsync(buffer,0,buffer.Length).ConfigureAwait(false)) > 0) {
+                    tail.Append(buffer,0,n);
+                    if (tail.Length > 32768) tail.Remove(0,tail.Length - 32768);
+                }
+            } catch (IOException) {} catch (ObjectDisposedException) {}
+            return tail.ToString();
+        }
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+        static extern SafeFileHandle CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll")]
+        static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+        [DllImport("kernel32.dll")]
+        static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+        public static SafeFileHandle Own(IntPtr process) {
+            var job = CreateJobObject(IntPtr.Zero, null);
+            if (!job.IsInvalid && AssignProcessToJobObject(job, process)) return job;
+            job.Dispose();
+            return null;
+        }
+        public static void Finish(SafeFileHandle job) {
+            if (job != null && !job.IsClosed) { TerminateJobObject(job,1); job.Dispose(); }
+        }
+    }
+}
+'@
+}
+
+function Stop-OwnedChildren($run) {
+    if ($run.Job) { [AdbMonitor.ToolRuntime]::Finish($run.Job); $run.Job = $null }
 }
 
 # A run is watched until it ends, so the user always learns the result or the reason of a failure.
@@ -7097,16 +7503,19 @@ function Start-ToolRun([string]$kind, [string]$exe, [string]$arguments, [hashtab
         HasWindow = $false; Started = Get-Date; Cancelled = $false; Killed = $false; KillAt = $null; ExitCode = $null; ErrText = ''
     }
     foreach ($k in $info.Keys) { $run[$k] = $info[$k] }
+    Initialize-ToolRuntime
     $run.Proc = [System.Diagnostics.Process]::Start((New-ToolStartInfo $exe $arguments))
-    # Both streams are read all the time: a full buffer would stop the program.
-    $run.Out = $run.Proc.StandardOutput.ReadToEndAsync()
-    $run.Err = $run.Proc.StandardError.ReadToEndAsync()
+    try {
+        if ($kind -eq 'convert' -and -not $run.Proc.HasExited) { $run.Job = [AdbMonitor.ToolRuntime]::Own($run.Proc.Handle) }
+        $run.Out = [AdbMonitor.ToolRuntime]::Drain($run.Proc.StandardOutput)
+        $run.Err = [AdbMonitor.ToolRuntime]::Drain($run.Proc.StandardError)
+    } catch { Stop-OwnedChildren $run; Stop-ToolProcess $run.Proc; throw }
     $script:ToolRuns.Add($run)
     return $run
 }
 
 function Get-FinishedText($task) {
-    try { if ($task.Wait(500)) { return [string]$task.Result } } catch { Write-AppLog 'Read program output' $_ }
+    try { if ($task.IsCompleted) { return [string]$task.Result } } catch { Write-AppLog 'Read program output' $_ }
     return ''
 }
 
@@ -7120,6 +7529,7 @@ function Stop-ToolRun($run) {
     $run.Cancelled = $true
     try {
         if ($run.HasWindow -and $run.Proc.CloseMainWindow()) { $run.KillAt = (Get-Date).AddSeconds($(if ($run.Kind -eq 'scrcpyrec') { 10 } else { 3 })) }
+        elseif ($run.Job) { Stop-OwnedChildren $run }
         else { $run.Proc.Kill() }
     } catch { Write-AppLog 'Stop program' $_ }
 }
@@ -7130,26 +7540,37 @@ function Update-ToolRuns {
             if ($run.KillAt -and (Get-Date) -ge $run.KillAt) { $run.KillAt = $null; $run.Killed = $true; try { $run.Proc.Kill() } catch { Write-AppLog 'Stop program' $_ } }
             continue
         }
+        Stop-OwnedChildren $run
+        if (-not $run.Err.IsCompleted -or -not $run.Out.IsCompleted) {
+            if (-not $run.DrainUntil) { $run.DrainUntil = (Get-Date).AddSeconds(2) }
+            if ((Get-Date) -lt $run.DrainUntil) { continue }
+        }
         [void]$script:ToolRuns.Remove($run)
         $run.ExitCode = $run.Proc.ExitCode
         $run.ErrText = Get-FinishedText $run.Err
         $run.OutText = Get-FinishedText $run.Out
         $run.Proc.Dispose()
-        switch ($run.Kind) {
+        $previous = $script:JobSerial
+        $script:JobSerial = $run.Serial
+        try {
+            switch ($run.Kind) {
             'mirror'    { Complete-MirrorRun $run }
             'scrcpyrec' { Complete-ScrcpyRecording $run }
             'convert'   { Complete-Conversion $run }
             'bugreport' { Complete-Bugreport $run }
-        }
+            }
+        } finally { $script:JobSerial = $previous }
     }
 }
 
 function Stop-AllToolRuns {
     # On exit. Recordings are kept; unfinished conversions and reports are deleted.
     foreach ($run in $script:ToolRuns.ToArray()) {
+        # A plain mirror was launched for independent interactive use. Leave its window open.
         if ($run.Kind -eq 'mirror') { $run.Proc.Dispose(); continue }
         Stop-ToolRun $run
         if ($run.KillAt) { [void]$run.Proc.WaitForExit([Math]::Max(0, [int]($run.KillAt - (Get-Date)).TotalMilliseconds)) }
+        Stop-OwnedChildren $run
         Stop-ToolProcess $run.Proc
         if ($run.Kind -in 'convert', 'bugreport') { Remove-FileQuiet @($run.File) }
     }
@@ -7507,10 +7928,14 @@ function Get-ApkVerdict($info, [int]$deviceSdk, $installed) {
     $wrongAbi = ($installed -and $installed.Abis.Count -and $apkAbis.Count -and -not @($apkAbis | Where-Object { $installed.Abis -contains $_ }).Count)
     if ($deviceSdk -gt 0 -and $minSdk -gt $deviceSdk) { $lines += @{ Kind = 'Danger'; Text = (T "ApkInfoTooNew" @($minSdk, $deviceSdk)) } }
     elseif ($wrongAbi) { $lines += @{ Kind = 'Danger'; Text = (T 'ApkWrongAbi' @(($apkAbis -join ', '), ($installed.Abis -join ', '))) } }
-    elseif ($deviceSdk -gt 0) { $lines += @{ Kind = 'Success'; Text = (T 'ApkCompatible') } }
+    elseif ($deviceSdk -gt 0 -and $installed -and $minSdk -gt 0 -and (-not $apkAbis.Count -or $installed.Abis.Count)) { $lines += @{ Kind = 'Success'; Text = (T 'ApkCompatible') } }
     else { $lines += @{ Kind = 'Warning'; Text = (T 'ApkCompatUnknown') } }
     if (-not $installed) { return $lines }
-    if ($installed.VersionCode -eq 0) { $lines += @{ Kind = 'Success'; Text = (T 'ApkNewInstall') }; return $lines }
+    if ($installed.VersionCode -eq 0) {
+        if ($installed.Absent) { $lines += @{ Kind = 'Success'; Text = (T 'ApkNewInstall') } }
+        else { $lines += @{ Kind = 'Warning'; Text = (T 'NotVerified') } }
+        return $lines
+    }
     $code = 0L
     [void][long]::TryParse([string]$info.VersionCode, [ref]$code)
     $versions = @($installed.VersionName, $info.VersionName)
@@ -7528,6 +7953,7 @@ function Update-ApkVerdict($ui, $installed) {
         $ui.Lines[$i].Text = if ($has) { "$($marks[$lines[$i].Kind]) $($lines[$i].Text)" } else { '' }
         if ($has) { $ui.Lines[$i].ForeColor = (Get-AppTheme).Color[$lines[$i].Kind] }
     }
+    $ui.Unverified = (-not $installed -or $lines[0].Kind -eq 'Warning' -or ($installed.VersionCode -eq 0 -and -not $installed.Absent))
     $ui.Install.Enabled = -not @($lines | Where-Object { $_.Kind -eq 'Danger' }).Count
 }
 
@@ -7577,6 +8003,7 @@ function New-ApkConfirmForm([string]$apk, $info, [string]$displayName, [int]$par
     $form.ActiveControl = $cancel
     $form.Tag = $ui
     Update-ApkVerdict $ui $null
+    $ui.Install.Enabled = $false
     $ui.Lines[1].Text = T 'ApkChecking'
     return $form
 }
@@ -7586,15 +8013,26 @@ function Confirm-ApkInstall([string]$apk, [string]$displayName, [int]$partCount 
     if (-not $info) { return (Confirm-SafeAction (T 'ConfirmInstall' @($displayName, "$($script:ActiveModel) [$($script:ActiveSerial)]")) (T 'ApkTitle')) }
     $form = New-ApkConfirmForm $apk $info $displayName $partCount
     $ui = $form.Tag
+    $serial = $script:ActiveSerial
+    $generation = $script:Generation
     $form.Add_Shown({
-        $cmd = "echo ABI=`$(getprop ro.product.cpu.abilist); dumpsys package $($info.Package) | grep -E 'versionCode=|versionName=' | head -n 2"
-        [void](Start-AdbAsync 'apk-check' "-s `"$($script:ActiveSerial)`" shell `"$cmd`"" 8000 {
+        $cmd = "echo ABI=`$(getprop ro.product.cpu.abilist); pm list packages --user 0 $($info.Package) && echo ===LISTED===; dumpsys package $($info.Package) | grep -E 'versionCode=|versionName=' | head -n 2"
+        if (-not (Start-AdbAsync 'apk-check' "-s `"$serial`" shell `"$cmd`"" 8000 {
             param($reply, $ctx)
             if ($ctx.Ui.Form.IsDisposed) { return }
-            Update-ApkVerdict $ctx.Ui $(if ($reply.Success) { ConvertFrom-InstalledApp $reply.Output } else { $null })
-        } @{ Ui = $ui })
+            $installed = $null
+            if ($reply.Success -and (Test-CallTarget $ctx) -and $reply.Output -match '(?m)^ABI=\S+') {
+                $installed = ConvertFrom-InstalledApp $reply.Output
+                $installed.Absent = ($reply.Output -match '===LISTED===' -and $reply.Output -notmatch ('(?m)^package:' + [regex]::Escape($ctx.Ui.Info.Package) + '\s*$') -and $reply.Output -notmatch 'Exception|Error')
+            }
+            Update-ApkVerdict $ctx.Ui $installed
+        } @{ Ui = $ui; Serial = $serial; Generation = $generation })) { Update-ApkVerdict $ui $null }
     })
-    try { return ((Show-AppDialog $form) -eq 'OK') }
+    try {
+        if ((Show-AppDialog $form) -ne 'OK' -or -not $ui.Install.Enabled) { return $false }
+        if ($ui.Unverified -and -not (Confirm-SafeAction (T 'ApkUnverified' @($displayName, $serial)) (T 'ApkTitle'))) { return $false }
+        return (Test-CallTarget @{ Serial = $serial; Generation = $generation })
+    }
     finally {
         Stop-AsyncCalls 'apk-check'
         if ($ui.Icon.Image) { $ui.Icon.Image.Dispose() }
@@ -7903,7 +8341,14 @@ function Save-CrashBlock([string]$block) {
         $file = Join-Path (Get-LogDirectory) ("Crashes_$(Get-SafeFileName $script:ActiveModel)_" + (Get-Date).ToString("yyyy-MM-dd") + ".txt")
         $text = "`r`n===== " + (Get-Date).ToString("yyyy-MM-dd HH:mm:ss") + " =====`r`n" + $block.TrimEnd() + "`r`n"
         [System.IO.File]::AppendAllText($file, $text, (New-Object System.Text.UTF8Encoding($false)))
-    } catch { Write-AppLog "Crash log write" $_ }
+        $script:CrashWriteWarning = $false
+    } catch {
+        Write-AppLog 'Crash log write' $_
+        if (-not $script:CrashWriteWarning) {
+            $script:CrashWriteWarning = $true
+            Complete-Job (T 'LogcatErrTitle') $_.Exception.Message 'warn' '' $script:CrashSerial
+        }
+    }
 }
 
 function Show-CrashEvents([object[]]$events) {
@@ -7917,7 +8362,7 @@ function Show-CrashEvents([object[]]$events) {
 }
 
 # --- Logcat of one app (--pid, Android 7+) ---
-function Save-AppLogcat([string]$serial, [string]$pkg) {
+function Save-AppLogcat([string]$serial, [string]$pkg, [bool]$errorsOnly = $false) {
     if (-not $serial -or $pkg -notmatch '^[A-Za-z0-9_.]+$') { return }
     if ($script:DeviceCaps -and $script:DeviceCaps.Sdk -gt 0 -and $script:DeviceCaps.Sdk -lt 24) {
         Show-Balloon (T "AppLogTitle") (T "AppLogOldAndroid") ([System.Windows.Forms.ToolTipIcon]::Warning)
@@ -7926,11 +8371,15 @@ function Save-AppLogcat([string]$serial, [string]$pkg) {
     $pids = @([string](Invoke-Adb "-s `"$serial`" shell pidof $pkg" 5000) -split '\s+' | Where-Object { $_ -match '^\d+$' })
     if ($pids.Count -eq 0) { Show-Balloon (T "AppLogTitle") (T "AppLogNotRunning" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Warning); return }
     try {
-        $res = Invoke-AdbUtf8 "-s `"$serial`" logcat -d -v threadtime --pid=$($pids[0])" 30000
-        if (-not $res.Success) { throw $res.Error }
-        $header = Get-DeviceLogHeader $serial "Logcat: $pkg (PID $($pids[0]), 1/$($pids.Count))"
+        $filter = if ($errorsOnly) { ' *:E' } else { '' }
+        $parts = foreach ($processId in $pids) {
+            $res = Invoke-AdbUtf8 "-s `"$serial`" logcat -d -v threadtime --pid=$processId$filter" 30000
+            if (-not $res.Success) { throw $res.Error }
+            if ($res.Output) { "PID $processId`r`n$($res.Output)" }
+        }
+        $header = Get-DeviceLogHeader $serial "Logcat: $pkg (PID $($pids -join ', '))$filter"
         $file = Join-Path (Get-LogDirectory) ("Logcat_App_$(Get-SafeFileName $pkg)_" + (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss-fff") + ".txt")
-        Complete-LogSave (T "AppLogTitle") $file ($header + $(if ($res.Output) { $res.Output } else { T 'LogcatEmpty' }))
+        Complete-LogSave (T "AppLogTitle") $file ($header + $(if ($parts) { $parts -join "`r`n" } else { T 'LogcatEmpty' }))
     } catch {
         Write-AppLog "Save-AppLogcat" $_
         Complete-Job (T "AppLogTitle") $_.Exception.Message 'error'
@@ -8031,7 +8480,9 @@ function Invoke-PhoneSettingAction([string]$action) {
     $ok = Invoke-NamedOperation (T "PhoneSetTitle") {
         $allOk = $true
         foreach ($command in @(Get-PhoneSettingCommands $action)) {
-            if (-not (Test-AdbSuccess (Invoke-AdbUtf8 "-s `"$serial`" shell $command" 4000))) { $allOk = $false }
+            $reply = Invoke-AdbUtf8 "-s `"$serial`" shell $command" 4000
+            if ($reply.Cancelled -or $reply.TimedOut -or $serial -cne $script:ActiveSerial) { return $false }
+            if (-not (Test-AdbSuccess $reply)) { $allOk = $false }
         }
         return $allOk
     }
@@ -8161,7 +8612,12 @@ function Set-AppPermissions([string]$serial, [string]$pkg, [object[]]$perms, [ha
     foreach ($p in $changes) {
         if ($script:ActiveSerial -cne $serial) { $failed += $p.Name; continue }
         $verb = if ($wanted[$p.Name]) { "grant" } else { "revoke" }
-        if (Test-AdbSuccess (Invoke-AdbUtf8 "-s `"$serial`" shell pm $verb --user 0 $pkg $($p.Name)" 6000)) { $changed++ } else { $failed += $p.Name }
+        $reply = Invoke-AdbUtf8 "-s `"$serial`" shell pm $verb --user 0 $pkg $($p.Name)" 6000
+        if ($reply.Cancelled -or $reply.TimedOut) {
+            Show-Balloon (T 'PermTitle') (T 'ChangesInterrupted' @($changed, $changes.Count)) ([Windows.Forms.ToolTipIcon]::Warning)
+            return
+        }
+        if (Test-AdbSuccess $reply) { $changed++ } else { $failed += $p.Name }
     }
     if ($failed.Count) { Show-Balloon (T "PermTitle") (T "PermPartial" @($changed, ($failed -join "; "))) ([System.Windows.Forms.ToolTipIcon]::Warning) }
     else { Show-Balloon (T "PermTitle") (T "PermDone" @($changed, $pkg)) ([System.Windows.Forms.ToolTipIcon]::Info) }
@@ -8186,12 +8642,16 @@ function Switch-DozeWhitelist([string]$serial, [string]$pkg) {
 # --- Port forwarding (adb reverse / forward) ---
 function Get-PortForwards([string]$serial) {
     $rows = @()
-    foreach ($ln in ((Invoke-Adb "-s `"$serial`" reverse --list" 4000) -split "`r?`n")) {
+    $reverse = Invoke-AdbUtf8 "-s `"$serial`" reverse --list" 4000
+    if (-not (Test-AdbSuccess $reverse)) { throw (T 'NotVerified') }
+    $forward = Invoke-AdbUtf8 "forward --list" 4000
+    if (-not (Test-AdbSuccess $forward)) { throw (T 'NotVerified') }
+    foreach ($ln in ($reverse.Output -split "`r?`n")) {
         if ($ln.Trim() -match '\s(tcp:\d+)\s+(tcp:\d+)$') {
             $rows += @{ Type = "reverse"; Remote = $matches[1]; Local = $matches[2]; Text = (T "PortRowReverse" @($matches[1], $matches[2])) }
         }
     }
-    foreach ($ln in ((Invoke-Adb "forward --list" 4000) -split "`r?`n")) {
+    foreach ($ln in ($forward.Output -split "`r?`n")) {
         if ($ln.Trim() -match '^(\S.*?)\s+(tcp:\d+)\s+(\S+)$' -and $matches[1] -ceq $serial) {
             $rows += @{ Type = "forward"; Local = $matches[2]; Remote = $matches[3]; Text = (T "PortRowForward" @($matches[2], $matches[3])) }
         }
@@ -8200,7 +8660,15 @@ function Get-PortForwards([string]$serial) {
 }
 
 function Update-PortList($ui) {
-    $ui.Entries = @(Get-PortForwards $ui.Serial)
+    $ui.Verified = $false
+    try { $entries = @(Get-PortForwards $ui.Serial) }
+    catch {
+        $ui.Error.Text = T 'NotVerified'
+        $ui.Remove.Enabled = $false
+        return
+    }
+    $ui.Verified = $true
+    $ui.Entries = $entries
     $ui.List.Items.Clear()
     foreach ($e in $ui.Entries) { [void]$ui.List.Items.Add($e.Text) }
     if (-not $ui.Entries.Count) { [void]$ui.List.Items.Add((T "PortNone")) }
@@ -8214,7 +8682,7 @@ function Add-PortForward($ui) {
     if (-not [int]::TryParse($ui.Pc.Text.Trim(), [ref]$pc) -or $pc -lt 1 -or $pc -gt 65535) { $ui.Error.Text = T "PortInvalid"; [void]$ui.Pc.Focus(); return }
     $what = if ($ui.Type.SelectedIndex -eq 0) { "reverse tcp:$phone tcp:$pc" } else { "forward tcp:$pc tcp:$phone" }
     $reply = Invoke-AdbUtf8 "-s `"$($ui.Serial)`" $what" 5000
-    if (-not $reply.Success) { $ui.Error.Text = Format-ShortText $reply.Error }
+    if (-not (Test-AdbSuccess $reply)) { $ui.Error.Text = T 'NotVerified'; return }
     Update-PortList $ui
 }
 
@@ -8223,8 +8691,12 @@ function Remove-PortForward($ui) {
     if ($i -lt 0 -or $i -ge $ui.Entries.Count) { return }
     $e = $ui.Entries[$i]
     $what = if ($e.Type -eq "reverse") { "reverse --remove $($e.Remote)" } else { "forward --remove $($e.Local)" }
-    [void](Invoke-AdbUtf8 "-s `"$($ui.Serial)`" $what" 4000)
+    $reply = Invoke-AdbUtf8 "-s `"$($ui.Serial)`" $what" 4000
+    if (-not (Test-AdbSuccess $reply)) { $ui.Error.Text = T 'NotVerified'; return }
     Update-PortList $ui
+    if (-not $ui.Verified) { return }
+    $remaining = @($ui.Entries | Where-Object { $_.Type -eq $e.Type -and $_.Local -eq $e.Local -and $_.Remote -eq $e.Remote })
+    $ui.Error.Text = if ($remaining.Count) { T 'NotVerified' } else { '' }
 }
 
 function Show-PortForwardDialog {
@@ -8255,7 +8727,7 @@ function Show-PortForwardDialog {
     $ui.Remove.Add_Click({ Remove-PortForward $ui })
     $close = New-AppButton (T "BtnClose")
     $close.DialogResult = 'Cancel'
-    $list.Add_SelectedIndexChanged({ $ui.Remove.Enabled = ($ui.List.SelectedIndex -ge 0 -and $ui.List.SelectedIndex -lt $ui.Entries.Count) })
+    $list.Add_SelectedIndexChanged({ $ui.Remove.Enabled = ($ui.Verified -and $ui.List.SelectedIndex -ge 0 -and $ui.List.SelectedIndex -lt $ui.Entries.Count) })
     $form.Controls.Add($grid)
     $form.Controls.Add((New-ButtonRow @($add, $ui.Remove, $close)))
     $form.CancelButton = $close
@@ -8382,9 +8854,9 @@ function Get-UadEntry([string]$pkg) {
     return $null
 }
 
-function Get-PackageRisk([string]$pkg) {
+function Get-PackageRisk([string]$pkg, $entry = $null) {
     if ($script:CriticalPackages -contains $pkg) { return @{ Level = "Blocked"; Reason = (T "RiskCritical") } }
-    $u = Get-UadEntry $pkg
+    $u = if ($PSBoundParameters.ContainsKey('entry')) { $entry } else { Get-UadEntry $pkg }
     if ($u) {
         if ($u.Removal -eq "Unsafe") { return @{ Level = "Blocked"; Reason = (T "RiskUadUnsafe") } }
         if ($u.Removal -eq "Expert") { return @{ Level = "Warn"; Reason = (T "RiskUadExpert") } }
@@ -8603,11 +9075,20 @@ function Stop-Gnirehtet([bool]$notifyUser = $false) {
     if (-not $script:GnirehtetProcess) { return }
     $p = $script:GnirehtetProcess
     $script:GnirehtetProcess = $null
-    Stop-ToolProcess $p
-    if ($script:GnirehtetSerial -and $script:GnirehtetPath) {
-        [void](Invoke-ToolCapture $script:GnirehtetPath "stop `"$($script:GnirehtetSerial)`"" 8000 (Split-Path -Parent $script:GnirehtetPath))
+    $ok = $false
+    try {
+        if (-not $p.HasExited) { $p.Kill() }
+        $ok = $p.WaitForExit(1500)
+    } catch { Write-AppLog 'Stop gnirehtet' $_ }
+    if ($ok) { $p.Dispose() } else { $script:GnirehtetProcess = $p }
+    if ($ok -and $script:GnirehtetSerial -and $script:GnirehtetPath) {
+        $reply = Invoke-ToolCapture $script:GnirehtetPath "stop `"$($script:GnirehtetSerial)`"" 8000 (Split-Path -Parent $script:GnirehtetPath)
+        $ok = ($null -ne $reply.ExitCode -and $reply.ExitCode -eq 0 -and $reply.Text -notmatch 'ERROR|failed|denied|offline')
+    } else { $ok = $false }
+    if ($notifyUser) {
+        if ($ok) { Complete-Job 'gnirehtet' (T 'GnirStopped') 'ok' '' $script:GnirehtetSerial }
+        else { Complete-Job 'gnirehtet' (T 'LinkStopUnknown') 'warn' '' $script:GnirehtetSerial }
     }
-    if ($notifyUser) { Complete-Job "gnirehtet" (T "GnirStopped") }
 }
 
 # --- Watching external programs that may end by themselves ---
@@ -8616,7 +9097,7 @@ function Update-ExternalTools {
     if ($script:GnirehtetProcess -and $script:GnirehtetProcess.HasExited) {
         $script:GnirehtetProcess.Dispose()
         $script:GnirehtetProcess = $null
-        Complete-Job "gnirehtet" (T "GnirStopped") 'warn'
+        Complete-Job 'gnirehtet' (T 'LinkStopUnknown') 'warn' '' $script:GnirehtetSerial
     }
     if ($script:OtgProcess -and $script:OtgProcess.HasExited) { Complete-OtgSession }
 }
@@ -8682,7 +9163,30 @@ function New-SmartPlugCall([string]$type, [string]$plugHost, [string]$entity, [s
         if ($req.Uri -notmatch '^https://') { return @{ Error = (T 'PlugBadConfig') } }
         $headers["Authorization"] = "Bearer $token"
     }
-    return @{ Request = @{ Uri = $req.Uri; Method = $req.Method; Body = $req.Body; Headers = $headers; NoRedirect = $true } }
+    $base = $plugHost.Trim().TrimEnd('/')
+    $stateUri = switch ($type) {
+        'Shelly1'       { "http://$base/relay/0" }
+        'Shelly2'       { "http://$base/rpc/Switch.GetStatus?id=0" }
+        'Tasmota'       { "http://$base/cm?cmnd=Power" }
+        'HomeAssistant' { "$base/api/states/$entity" }
+    }
+    return @{ Request = @{ Uri = $req.Uri; Method = $req.Method; Body = $req.Body; Headers = $headers; NoRedirect = $true }
+              Verify = @{ Uri = $stateUri; Method = 'GET'; Headers = $headers; NoRedirect = $true }
+              Type = $type; Entity = $entity; On = $on }
+}
+
+function Test-PlugState($call, $reply) {
+    if (-not $reply.Success -or -not $reply.Text) { return $false }
+    try { $state = ConvertFrom-Json -InputObject $reply.Text -ErrorAction Stop } catch { return $false }
+    if ($state -is [array] -or $state.error) { return $false }
+    $expected = if ($call.On) { 'on' } else { 'off' }
+    switch ($call.Type) {
+        'Shelly1' { return ($state.ison -is [bool] -and $state.ison -eq $call.On) }
+        'Shelly2' { return ($state.output -is [bool] -and $state.output -eq $call.On) }
+        'Tasmota' { return ($state.POWER -is [string] -and $state.POWER -eq $expected) }
+        'HomeAssistant' { return ($state.entity_id -ceq $call.Entity -and $state.state -eq $expected) }
+    }
+    return $false
 }
 
 function New-ConfiguredPlugCall([bool]$on) {
@@ -8695,14 +9199,31 @@ function Invoke-SmartPlug([bool]$on) {
     # Waits for the answer: only for user commands and for closing the program.
     $call = New-ConfiguredPlugCall $on
     if ($call.Error) { return @{ Ok = $false; Msg = $call.Error } }
+    if (Test-AsyncPending 'plug*') { return @{ Ok = $false; Msg = (T 'PlugBusy') } }
     $r = Invoke-HttpAndWait $call.Request 5000 (T 'WaitPlug')
-    return @{ Ok = $r.Success; Msg = $(if ($r.Success) { "HTTP $($r.Status)" } else { $r.Error }) }
+    if (-not $r.Success) { return @{ Ok = $false; Msg = $r.Error } }
+    $ok = Test-PlugState $call (Invoke-HttpAndWait $call.Verify 5000 (T 'WaitPlug'))
+    return @{ Ok = $ok; Msg = $(if ($ok) { T 'PlugTestOk' } else { T 'PlugNotVerified' }) }
 }
 
 function Start-SmartPlugAsync([bool]$on, [scriptblock]$onDone, [hashtable]$ctx) {
     $call = New-ConfiguredPlugCall $on
     if ($call.Error) { & $onDone @{ Success = $false; Error = $call.Error; NotSent = $true } $ctx; return }
-    if (-not (Start-HttpAsync 'plug' $call.Request 5000 $onDone $ctx)) { & $onDone @{ Success = $false; Error = (T 'PlugBusy'); NotSent = $true } $ctx }
+    Start-PlugOperation 'plug' $call $onDone $ctx
+}
+
+function Start-PlugOperation([string]$key, $call, [scriptblock]$done, $context) {
+    $request = @{ Key = $key; Call = $call; Done = $done; Data = $context }
+    if ((Test-AsyncPending 'plug*') -or -not (Start-HttpAsync $key $call.Request 5000 {
+        param($reply, $ctx)
+        if (-not $reply.Success) { & $ctx.Done $reply $ctx.Data; return }
+        # The command was delivered. A failed state query must never be treated as NotSent.
+        if (-not (Start-HttpAsync $ctx.Key $ctx.Call.Verify 5000 {
+            param($reply, $ctx)
+            $verified = Test-PlugState $ctx.Call $reply
+            & $ctx.Done @{ Success = $verified; Error = $(if (-not $verified) { T 'PlugNotVerified' }) } $ctx.Data
+        } $ctx)) { & $ctx.Done @{ Success = $false; Error = (T 'PlugNotVerified') } $ctx.Data }
+    } $request)) { & $done @{ Success = $false; Error = (T 'PlugBusy'); NotSent = $true } $context }
 }
 
 $script:PlugTypes = @("None", "Shelly1", "Shelly2", "Tasmota", "HomeAssistant")
@@ -8742,13 +9263,14 @@ function Start-PlugFormTest($ui, [bool]$on) {
     $ui.Error.ForeColor = (Get-AppTheme).Color.Muted
     $ui.Error.Text = T 'PlugTesting'
     $call = New-SmartPlugCall $v.Type $v.Host $v.Entity $v.Token $on
-    [void](Start-HttpAsync 'plugtest' $call.Request 5000 {
+    if ($call.Error) { $ui.Error.Text = $call.Error; return }
+    Start-PlugOperation 'plugtest' $call {
         param($reply, $ctx)
         if ($ctx.Label.IsDisposed) { return }
         $theme = Get-AppTheme
         $ctx.Label.ForeColor = if ($reply.Success) { $theme.Color.Success } else { $theme.Color.Danger }
         $ctx.Label.Text = T 'PlugTestResult' @($(if ($reply.Success) { T 'PlugTestOk' } else { $reply.Error }))
-    } @{ Label = $ui.Error })
+    } @{ Label = $ui.Error }
 }
 
 function New-SmartPlugForm {
@@ -8839,13 +9361,9 @@ function Save-SmartPlugForm($ui) {
 # --- Self-update integrity: SHA-256 from GitHub (asset digest or checksum file) ---
 function Get-Sha256FromChecksumText([string]$text, [string]$fileName, [bool]$allowBareHash = $true) {
     $lines = @(([string]$text -split "`r?`n") | Where-Object { $_.Trim() })
-    $hashes = @()
     foreach ($ln in $lines) {
         if ($ln -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
             if ($matches[2] -ieq $fileName) { return $matches[1].ToLowerInvariant() }
-            $hashes += $matches[1]
-        } elseif ($ln -match '^\s*([0-9a-fA-F]{64})\s*$') {
-            $hashes += $matches[1]
         }
     }
     if ($allowBareHash -and $lines.Count -eq 1 -and $lines[0].Trim() -match '^[a-fA-F0-9]{64}$') { return $lines[0].Trim().ToLowerInvariant() }
@@ -8865,14 +9383,25 @@ function Get-ReleaseAssetSha256($rel, $asset) {
 
 # Disconnect host sessions and request USB mode for classic tcpip connections.
 function Disconnect-AdbWifiSecure {
+    # Never switch another phone to USB merely because it also uses 5555.
+    $endpoint = $script:TcpEndpoint
     $ok = $true
-    foreach ($d in @($script:ConnectedDevices)) {
-        if ($d.Type -eq "Wi-Fi" -and $d.Serial -match ':5555$') {
-            # The host cannot independently verify the phone's listening ports.
-            if (-not (Test-AdbSuccess (Invoke-AdbUtf8 "-s `"$($d.Serial)`" usb" 5000))) { $ok = $false }
+    if ($endpoint) {
+        $found = @($script:ConnectedDevices | Where-Object { $_.Type -eq 'Wi-Fi' -and $_.Serial -ceq $endpoint })
+        $ok = $false
+        if ($found.Count -eq 1) {
+            $identity = Invoke-AdbUtf8 "-s `"$endpoint`" shell getprop ro.serialno" 4000
+            if ($identity.Cancelled) { return $false }
+            if ($identity.Success -and $script:TcpOwner -and $identity.Output.Trim() -ceq $script:TcpOwner) {
+                $reply = Invoke-AdbUtf8 "-s `"$endpoint`" usb" 5000
+                if ($reply.Cancelled) { return $false }
+                $ok = (Test-AdbSuccess $reply) -and $reply.Output -match 'restarting in USB mode'
+                if ($ok) { $script:TcpEndpoint = ''; $script:TcpOwner = ''; Save-MonitorConfig }
+            }
         }
     }
     $disconnect = Invoke-AdbUtf8 'disconnect' 4000
+    if ($disconnect.Cancelled) { return $false }
     $check = Invoke-AdbUtf8 'devices' 4000
     $left = @($check.Output -split "`r?`n" | ForEach-Object { ConvertFrom-AdbDeviceLine $_.Trim() } | Where-Object { $_ -and $_.Type -eq 'Wi-Fi' })
     return ($ok -and (Test-AdbSuccess $disconnect) -and $check.Success -and $left.Count -eq 0)
@@ -8882,9 +9411,10 @@ function Disconnect-AdbWifiSecure {
 function ConvertFrom-MdnsServices([string]$text) {
     $list = @()
     foreach ($raw in ([string]$text -split "`r?`n")) {
-        if ($raw -match '^\s*(\S+)\s+(_adb-tls-connect|_adb-tls-pairing|_adb)\._tcp\.?\s+(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\s*$') {
+        if ($raw -match '^\s*(.+?)\s+(_adb-tls-connect|_adb-tls-pairing|_adb)\._tcp\.?\s+(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\s*$') {
             $kind = switch ($matches[2]) { "_adb-tls-pairing" { "pair" } default { "connect" } }
-            $list += @{ Name = $matches[1]; Kind = $kind; Address = "$($matches[3]):$($matches[4])" }
+            $address = "$($matches[3]):$($matches[4])"
+            if (Test-PairAddress $address) { $list += @{ Name = $matches[1]; Kind = $kind; Address = $address } }
         }
     }
     return $list
@@ -8900,7 +9430,7 @@ function Request-MdnsList($ui) {
 
 function Complete-MdnsList($reply, $ui) {
     if ($ui.Form.IsDisposed) { return }
-    $ui.Found = @(ConvertFrom-MdnsServices $reply.Output)
+    $ui.Found = @(if ($reply.Success) { ConvertFrom-MdnsServices $reply.Output })
     $ui.List.Items.Clear()
     foreach ($svc in $ui.Found) {
         $row = $ui.List.Items.Add($svc.Address)
@@ -8913,8 +9443,9 @@ function Complete-MdnsList($reply, $ui) {
 }
 
 function Connect-MdnsSelection($ui) {
-    if ($ui.List.SelectedIndices.Count -eq 0) { return }
+    if ($ui.List.SelectedIndices.Count -eq 0 -or (Test-AsyncPending 'mdns-connect')) { return }
     $svc = $ui.Found[$ui.List.SelectedIndices[0]]
+    if (-not (Test-PairAddress $svc.Address)) { return }
     if ($svc.Kind -eq 'pair') { $ui.Next = 'pair'; $ui.PairAddress = $svc.Address; $ui.Form.DialogResult = 'OK'; return }
     $ui.Status.Text = T 'PairConnecting' @($svc.Address)
     $ui.Go.Enabled = $false
@@ -8989,16 +9520,17 @@ function Show-WifiDialog {
 }
 
 # --- Running jobs and their results (one list for every kind of work, one place to stop it) ---
-function Add-JobResult([string]$text, [string]$state = 'ok', [string]$file = '') {
+function Add-JobResult([string]$text, [string]$state = 'ok', [string]$file = '', [string]$serial = $script:JobSerial) {
     # History of the last 20 results. Only the text the user saw is kept, never the command itself.
     if ($script:RecentJobs -isnot [Collections.Queue]) { return }
-    $script:RecentJobs.Enqueue(@{ Text = $text; State = $state; File = $file; When = Get-Date })
+    if ($serial) { $text = "[$serial] $text" }
+    $script:RecentJobs.Enqueue(@{ Text = $text; State = $state; File = $file; Serial = $serial; When = Get-Date })
     while ($script:RecentJobs.Count -gt 20) { [void]$script:RecentJobs.Dequeue() }
 }
 
-function Complete-Job([string]$title, [string]$body, [string]$state = 'ok', [string]$file = '') {
+function Complete-Job([string]$title, [string]$body, [string]$state = 'ok', [string]$file = '', [string]$serial = $script:JobSerial) {
     # state: ok, warn, error, stopped. The balloon disappears, the history entry stays.
-    Add-JobResult "$title $([char]0x2014) $body" $state $file
+    Add-JobResult "$title $([char]0x2014) $body" $state $file $serial
     $icon = switch ($state) { 'ok' { 'Info' } 'error' { 'Error' } default { 'Warning' } }
     Show-Balloon $title $body ([System.Windows.Forms.ToolTipIcon]$icon)
 }
@@ -9011,16 +9543,22 @@ function Get-JobName([string]$kind) {
 function New-RunningJob([string]$id, [string]$kind, [string]$detail, $started, [bool]$canCancel, $ref, [bool]$blocks = $true) {
     # Blocks: closing the program would lose the result, so the user is asked first.
     $text = Get-JobName $kind
+    $serial = if ($ref.Ctx.Serial) { $ref.Ctx.Serial } elseif ($ref.Serial) { $ref.Serial }
+              elseif ($id -eq 'screenrec') { $script:ScreenRecSerial } elseif ($id -eq 'gnirehtet') { $script:GnirehtetSerial }
+              elseif ($id -eq 'logcat') { $script:LogcatSerial }
+    if ($serial) { $text = "[$serial] $text" }
     if ($detail) { $text += ": $detail" }
     $seconds = if ($started) { [int]((Get-Date) - $started).TotalSeconds } else { 0 }
-    return @{ Id = $id; Kind = $kind; Text = $text; Seconds = $seconds; CanCancel = $canCancel; Ref = $ref; Blocks = $blocks }
+    return @{ Id = $id; Serial = $serial; Kind = $kind; Text = $text; Seconds = $seconds; CanCancel = $canCancel; Ref = $ref; Blocks = $blocks }
 }
 
 function Get-ChainDetail($task) {
     $total = $task.ArgList.Count
     if ($task.Kind -eq 'push') {
-        $leaf = [string]$task.Ctx.Leafs[[Math]::Min($task.Index, $total - 1)]
-        if ($total -gt 1) { return "$leaf ($(T 'JobProgress' @(($task.Index + 1), $total)))" }
+        $index = $task.Index
+        if ($task.Ctx.Parts) { $total = $task.Ctx.Leafs.Count; $index = [int][Math]::Floor($index / 2) }
+        $leaf = [string]$task.Ctx.Leafs[[Math]::Min($index, $total - 1)]
+        if ($total -gt 1) { return "$leaf ($(T 'JobProgress' @(($index + 1), $total)))" }
         return $leaf
     }
     if ($task.Ctx.Name) { return [string]$task.Ctx.Name }
@@ -9033,7 +9571,7 @@ function Get-RunningJobs {
     $jobs = @()
     foreach ($task in $script:BgTasks.ToArray()) {
         # An interrupted sideload or installation can leave the phone in a bad state, so it has no "Stop".
-        $jobs += New-RunningJob $task.Id $task.Kind (Get-ChainDetail $task) $task.Created ($task.Kind -in 'push', 'apkpull', 'recpull') $task
+        $jobs += New-RunningJob $task.Id $task.Kind (Get-ChainDetail $task) $task.Created ($task.Kind -in 'push', 'apkpull', 'recpull' -and -not ($task.Ctx.Parts -and $task.Index % 2)) $task
     }
     foreach ($run in $script:ToolRuns.ToArray()) {
         if ($run.Kind -eq 'mirror') { continue }
@@ -9087,8 +9625,14 @@ function Test-ChainOk($task, $results) {
 }
 
 function Complete-AdbChain($task) {
+    $previous = $script:JobSerial
+    $script:JobSerial = $task.Ctx.Serial
+    try {
     $ctx = $task.Ctx
     $results = @($task.Results | ForEach-Object { $_ })
+    if ($task.Kind -eq 'push' -and $ctx.Parts) {
+        $results = @(Get-PushResults $ctx $results)
+    }
     if ($ctx.TempDir) { Remove-TempDirSafe $ctx.TempDir }
     if ($task.Cancelled) { Complete-CancelledChain $task $results; return }
     switch ($task.Kind) {
@@ -9104,6 +9648,7 @@ function Complete-AdbChain($task) {
             else { Add-JobResult "$(Get-JobName $task.Kind) $([char]0x2014) $(T 'NotVerified')" 'warn' }
         }
     }
+    } finally { $script:JobSerial = $previous }
 }
 
 function Complete-CancelledChain($task, $results) {
@@ -9115,22 +9660,34 @@ function Complete-CancelledChain($task, $results) {
         $done = @($results | Where-Object { Test-AdbTransferOk $_ }).Count
         if ($done) { Request-MediaScan $ctx $results }
         # Only the file that was being copied; one that is complete stays.
-        if ($results.Count -and -not (Test-AdbTransferOk $results[-1])) { Remove-PartialPush $ctx ($results.Count - 1) }
+        if (-not $ctx.Parts -and $results.Count -and -not (Test-AdbTransferOk $results[-1])) { Remove-PartialPush $ctx ($results.Count - 1) }
     }
     $body = switch ($task.Kind) {
         'recpull' { T 'RecPullKept' @((T 'OperationStopped'), $ctx.Remote) }
-        'push'    { T 'PushDoneBody' @($done, $task.ArgList.Count) }
+        'push'    { T 'PushDoneBody' @($done, $ctx.Leafs.Count) }
         default   { Get-ChainDetail $task }
     }
     Complete-Job (T 'JobStopped' @((Get-JobName $task.Kind))) $body 'stopped'
 }
 
+function Get-PushResults($ctx, $steps) {
+    for ($i = 0; $i -lt $ctx.Leafs.Count; $i++) {
+        $upload = $steps[2 * $i]
+        $publish = $steps[2 * $i + 1]
+        if ((Test-AdbTransferOk $upload) -and $null -ne $publish.ExitCode -and $publish.ExitCode -eq 0 -and
+            $publish.Text -match '(?m)^ADB_MONITOR_PUBLISHED\s*$') { $upload; continue }
+        if ($upload) { Remove-PartialPush $ctx $i }
+        $reason = if ($publish.Text) { $publish.Text } elseif ($upload.ExitCode -ne 0) { $upload.Text } else { T 'NotVerified' }
+        if ($ctx.Directories[$i] -and $upload) { $reason = "$reason $($ctx.Parts[$i])" }
+        @{ ExitCode = -1; Text = $reason }
+    }
+}
+
 function Remove-PartialPush($ctx, [int]$index) {
-    # Only the file that was being copied; a folder may hold older content, so it is left alone.
-    $source = [string]@($ctx.Sources)[$index]
-    $leaf = [string]@($ctx.Leafs)[$index]
-    if (-not $leaf -or -not $source -or -not [IO.File]::Exists($source) -or $leaf -match "[`"'`$``\\]") { return }
-    [void](Start-AdbAsync "rm:$leaf" "-s `"$($ctx.Serial)`" shell `"rm -f '/sdcard/Download/$leaf'`"" 5000 { param($reply, $ctx) })
+    if (-not $ctx.Parts -or $index -lt 0 -or $index -ge $ctx.Parts.Count -or $ctx.Directories[$index]) { return }
+    $part = $ctx.Parts[$index]
+    if ($part -cnotmatch '^/sdcard/Download/\.adb-monitor-[0-9a-f]{32}\.part$') { return }
+    [void](Start-AdbAsync "rm:$part" "-s `"$($ctx.Serial)`" shell `"rm -f '$part'`"" 5000 { param($reply, $ctx) })
 }
 
 function Complete-PushJob($ctx, $results) {
@@ -9390,7 +9947,7 @@ function Close-AppWindows {
 
 # --- Polling (1.5 s). Runs also while a window is open. ---
 function Invoke-BackgroundPoll {
-    if ($script:UiBusy -or $script:BgPolling -or $script:ExitRequested) { return }
+    if ($script:SessionEnding -or $script:UiBusy -or $script:BgPolling -or $script:ExitRequested) { return }
     $script:BgPolling = $true
     try {
         $steps = @{ Jobs = { Update-BackgroundAdbTasks }; Tools = { Update-ExternalTools }; Tracker = { Update-DeviceTracker }; Crashes = { Update-CrashWatcher }; Updates = { Invoke-ScheduledUpdateCheck } }
@@ -9562,7 +10119,9 @@ function Select-MonitorDevice([object[]]$devices) {
         return ($devices | Where-Object { $_.Serial -ceq $script:DialogSerial } | Select-Object -First 1)
     }
     if ($script:PreferredSerial) {
-        return ($devices | Where-Object { $_.Serial -ceq $script:PreferredSerial } | Select-Object -First 1)
+        $choices = @($devices | Where-Object { $_.Serial -ceq $script:PreferredSerial })
+        if ($choices.Count -eq 1) { $script:ReselectPhone = $false; return $choices[0] }
+        return $null
     }
     $current = $devices | Where-Object { $_.Serial -ceq $script:ActiveSerial } | Select-Object -First 1
     if ($current -and -not $script:ReselectPhone) {
@@ -9580,10 +10139,8 @@ function Select-MonitorDevice([object[]]$devices) {
 }
 
 function Test-SamePhone($cable, $wifi) {
-    # An mDNS entry contains the serial number; for a plain address only the model can be compared.
-    $key = Get-PhoneKey $wifi.Serial
-    if ($wifi.Serial -like 'adb-*') { return ($key -ceq $cable.Serial) }
-    return ($cable.Model -eq $wifi.Model)
+    # A model or IP address is not proof of identity.
+    return ($wifi.Serial -match '^adb-.+\._adb-tls-connect\._tcp\.?$' -and (Get-PhoneKey $wifi.Serial) -ceq $cable.Serial)
 }
 
 function Clear-ActiveDevice {
@@ -9615,6 +10172,7 @@ function Set-ActiveDevice($device) {
     $script:ActiveModel = if ($device) { $device.Model } else { T "DefaultPhone" }
     if ($newSerial -ceq $script:ActiveSerial) { return }
     $script:ActiveSerial = $newSerial
+    $script:BridgeRetry = $null
     $script:Generation++
     # A cut-off phone keeps its hardware setting until it is reset, so reconnecting it must resume sooner.
     $script:ChargeCutoffReconnect = $true
@@ -9637,6 +10195,11 @@ function Update-DeviceReads([bool]$force) {
     if ($script:CapsSerial -cne $script:ActiveSerial) {
         $script:CapsSerial = $script:ActiveSerial
         Request-DeviceCapabilities
+    }
+    if ($script:BridgeRetry -and -not (Test-AsyncPending 'bridge')) {
+        $retry = $script:BridgeRetry
+        $script:BridgeRetry = $null
+        if (Test-CallTarget $retry) { Request-BridgeStatus $retry.AutoStart $retry.StartedKind }
     }
     $interval = if ($script:BatteryIsCharging) { 15 } else { 30 }
     if ($force -or ((Get-Date) - $script:LastBatteryCheck).TotalSeconds -ge $interval) { Request-BatteryRead }
@@ -9792,6 +10355,7 @@ function Set-TrayText([string]$text) {
 # --- Start, sleep and end of the Windows session ---
 function Show-StartNotices {
     # At most one window: first what went wrong with the settings, then one question about updates.
+    if ($script:MigrationFailed) { Show-Balloon 'ADB Monitor' (T 'RecoveryDamaged') ([Windows.Forms.ToolTipIcon]::Warning) }
     if ($script:ConfigDamaged) { Show-Balloon 'ADB Monitor' (T 'ConfigDamagedBody' @("$($script:MonitorConfigFile).damaged")) ([System.Windows.Forms.ToolTipIcon]::Warning) }
     if ($script:FirstRun) { Save-MonitorConfig; Show-Panel }
     Request-RecoveryNotice
@@ -9801,11 +10365,21 @@ function Show-StartNotices {
     if ($choice) { Set-UpdateConsent ($choice -eq 'weekly') }
 }
 
+function Suspend-DeviceReads {
+    $script:Generation++
+    $script:LastState = 'retry'
+    Set-BatteryDisplay $null
+    Stop-AdbReads
+    Stop-AsyncCalls 'plug'
+    Stop-AsyncCalls 'plugtest'
+    $script:ChargeLimitNotified = $false
+    $script:LastBatteryCheck = [DateTime]::MinValue
+}
+
 function Resume-AfterSleep {
     # Everything measured before the sleep is old: read it again, without counting old failures.
     $script:ProbeFailures = 0
-    $script:LastBatteryCheck = [DateTime]::MinValue
-    Stop-AdbReads
+    Suspend-DeviceReads
     Stop-DeviceTracker
     $script:TrackerLastStart = [DateTime]::MinValue
     [void](Start-DelayedCall 'resume' 2000 { Request-StatusRefresh $false })
@@ -9816,6 +10390,7 @@ function Close-ForSessionEnd {
     if ($script:ExitRequested -or $script:SessionEnding) { return }
     # Another program may still stop the shutdown and Windows does not tell. If this program is alive a minute later, it goes on.
     $script:SessionEnding = $true
+    Suspend-DeviceReads
     [void](Start-DelayedCall 'session-end' 60000 {
         $script:SessionEnding = $false
         Write-AppLog 'Windows did not close the program: monitoring goes on'
@@ -9873,9 +10448,18 @@ try {
     foreach ($t in $timer, $script:BgTimer, $script:AsyncTimer) { $t.Start() }
     Invoke-DeviceProbe
     if ($UpdateReady -match '^Local\\ADBMonitorReady_[a-f0-9]{32}$') {
-        # Tells the update helper that the new version really works.
-        $signal = [Threading.EventWaitHandle]::OpenExisting($UpdateReady)
-        try { [void]$signal.Set() } finally { $signal.Dispose() }
+        # Only a dispatched callback can confirm that Windows is processing events.
+        Start-DelayedCall 'update-ready' 100 {
+            try {
+                Initialize-Panel
+                Update-MenuItems $notify.ContextMenuStrip $script:TrayLayout $false
+                if ($script:PanelForm.IsDisposed -or -not $notify.ContextMenuStrip.Items.Count) { throw 'Startup check failed' }
+                $signal = [Threading.EventWaitHandle]::OpenExisting($UpdateReady)
+                try { [void]$signal.Set() } finally { $signal.Dispose() }
+            } catch { Write-AppLog 'Update startup' $_; [Windows.Forms.Application]::Exit() }
+        }
+    } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.adb-monitor-update')) {
+        Show-Balloon 'ADB Monitor' (T 'UpdateInterrupted') ([Windows.Forms.ToolTipIcon]::Warning)
     }
     [void](Start-DelayedCall 'start-notices' 1500 { Initialize-Panel; Show-StartNotices })
     [System.Windows.Forms.Application]::Run()
@@ -9890,6 +10474,7 @@ try {
     $notify.Visible = $false
     foreach ($item in $timer, $script:BgTimer, $script:AsyncTimer, $notify.ContextMenuStrip, $notify) { if ($item) { try { $item.Dispose() } catch { Write-AppLog 'Cleanup' $_ } } }
     foreach ($icon in $script:TrayIcons.Values) { $icon.Dispose() }
+    if ($script:AppWindowIcon) { $script:AppWindowIcon.Dispose() }
     Remove-AppTheme
     try { $mutex.ReleaseMutex() } catch { Write-AppLog 'Mutex' $_ }
     $mutex.Dispose()

@@ -3,6 +3,7 @@ function Get-PhoneWifiAddress([string]$serial) {
     # The Wi-Fi interface first: with mobile data or a VPN on, the first address of "ip route" is often another one.
     $addr = Invoke-Adb "-s `"$serial`" shell ip -f inet addr show wlan0" 4000
     if ($addr -match 'inet\s+(\d+\.\d+\.\d+\.\d+)/') { return $matches[1] }
+    if ($script:UiCancelled) { return $null }
     $route = Invoke-Adb "-s `"$serial`" shell ip route" 4000
     if ($route -match '(?m)dev\s+(wlan|swlan|wifi)\S*.*?src\s+(\d+\.\d+\.\d+\.\d+)') { return $matches[2] }
     return $null
@@ -14,6 +15,13 @@ function Connect-AdbWifi {
         Show-Balloon "ADB Wi-Fi" (T "WifiNeedUsb") ([System.Windows.Forms.ToolTipIcon]::Warning)
         return
     }
+    if ($script:TcpOwner -and $script:TcpOwner -cne $target) {
+        if (-not (Confirm-SafeAction (T 'WifiRecovered' @($script:TcpOwner)) 'ADB Wi-Fi')) { return }
+        $script:TcpOwner = ''
+        $script:TcpEndpoint = ''
+        Save-MonitorConfig
+    }
+    if (-not (Confirm-SafeAction (T 'WifiRisk' @($target)) 'ADB Wi-Fi') -or $target -cne $script:ActiveSerial) { return }
     Invoke-NamedOperation (T 'WaitWifi') {
         $ip = Get-PhoneWifiAddress $target
         if (-not $ip) { Show-Balloon "ADB Wi-Fi" (T "WifiNoIp") ([System.Windows.Forms.ToolTipIcon]::Warning); return }
@@ -21,13 +29,16 @@ function Connect-AdbWifi {
             Show-Balloon 'ADB Wi-Fi' (T 'NotVerified') ([Windows.Forms.ToolTipIcon]::Warning)
             return
         }
-        Wait-UiDelay 1500
+        $script:TcpEndpoint = "$ip" + ':5555'
+        $script:TcpOwner = $target
+        Save-MonitorConfig
+        if (-not (Wait-UiDelay 1500)) { Show-Balloon 'ADB Wi-Fi' (T 'WifiUnconfirmed') 'Warning'; return }
         $res = Invoke-Adb "connect $ip`:5555" 6000 $true
         if ($res -match '^(already )?connected to') {
             Show-Balloon (T "WifiConnTitle") (T "WifiConnBody" @($ip)) ([System.Windows.Forms.ToolTipIcon]::Info)
             Request-StatusRefresh $false
         } else {
-            Show-Balloon (T "WifiErrTitle") (T "WifiErrBody" @($ip, (Format-ShortText $res 120))) ([System.Windows.Forms.ToolTipIcon]::Error)
+            Show-Balloon (T "WifiErrTitle") ((T "WifiErrBody" @($ip, (Format-ShortText $res 120))) + " " + (T "WifiUnconfirmed")) ([System.Windows.Forms.ToolTipIcon]::Error)
         }
     }
 }
@@ -35,7 +46,8 @@ function Connect-AdbWifi {
 function Disconnect-WifiCommand {
     # Also switches adbd back to USB mode, so port 5555 does not stay open on the phone's network
     $ok = Invoke-NamedOperation (T 'WaitWifi') { Disconnect-AdbWifiSecure }
-    Show-CommandResult $ok 'ADB Wi-Fi' (T 'WifiDisconnBody')
+    if ($ok) { Show-CommandResult $true 'ADB Wi-Fi' (T 'WifiDisconnBody') }
+    else { Show-Balloon 'ADB Wi-Fi' (T 'WifiUnconfirmed') 'Warning' }
     Request-StatusRefresh $false
 }
 

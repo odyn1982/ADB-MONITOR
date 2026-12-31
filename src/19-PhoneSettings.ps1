@@ -92,7 +92,9 @@ function Invoke-PhoneSettingAction([string]$action) {
     $ok = Invoke-NamedOperation (T "PhoneSetTitle") {
         $allOk = $true
         foreach ($command in @(Get-PhoneSettingCommands $action)) {
-            if (-not (Test-AdbSuccess (Invoke-AdbUtf8 "-s `"$serial`" shell $command" 4000))) { $allOk = $false }
+            $reply = Invoke-AdbUtf8 "-s `"$serial`" shell $command" 4000
+            if ($reply.Cancelled -or $reply.TimedOut -or $serial -cne $script:ActiveSerial) { return $false }
+            if (-not (Test-AdbSuccess $reply)) { $allOk = $false }
         }
         return $allOk
     }
@@ -222,7 +224,12 @@ function Set-AppPermissions([string]$serial, [string]$pkg, [object[]]$perms, [ha
     foreach ($p in $changes) {
         if ($script:ActiveSerial -cne $serial) { $failed += $p.Name; continue }
         $verb = if ($wanted[$p.Name]) { "grant" } else { "revoke" }
-        if (Test-AdbSuccess (Invoke-AdbUtf8 "-s `"$serial`" shell pm $verb --user 0 $pkg $($p.Name)" 6000)) { $changed++ } else { $failed += $p.Name }
+        $reply = Invoke-AdbUtf8 "-s `"$serial`" shell pm $verb --user 0 $pkg $($p.Name)" 6000
+        if ($reply.Cancelled -or $reply.TimedOut) {
+            Show-Balloon (T 'PermTitle') (T 'ChangesInterrupted' @($changed, $changes.Count)) ([Windows.Forms.ToolTipIcon]::Warning)
+            return
+        }
+        if (Test-AdbSuccess $reply) { $changed++ } else { $failed += $p.Name }
     }
     if ($failed.Count) { Show-Balloon (T "PermTitle") (T "PermPartial" @($changed, ($failed -join "; "))) ([System.Windows.Forms.ToolTipIcon]::Warning) }
     else { Show-Balloon (T "PermTitle") (T "PermDone" @($changed, $pkg)) ([System.Windows.Forms.ToolTipIcon]::Info) }
@@ -247,12 +254,16 @@ function Switch-DozeWhitelist([string]$serial, [string]$pkg) {
 # --- Port forwarding (adb reverse / forward) ---
 function Get-PortForwards([string]$serial) {
     $rows = @()
-    foreach ($ln in ((Invoke-Adb "-s `"$serial`" reverse --list" 4000) -split "`r?`n")) {
+    $reverse = Invoke-AdbUtf8 "-s `"$serial`" reverse --list" 4000
+    if (-not (Test-AdbSuccess $reverse)) { throw (T 'NotVerified') }
+    $forward = Invoke-AdbUtf8 "forward --list" 4000
+    if (-not (Test-AdbSuccess $forward)) { throw (T 'NotVerified') }
+    foreach ($ln in ($reverse.Output -split "`r?`n")) {
         if ($ln.Trim() -match '\s(tcp:\d+)\s+(tcp:\d+)$') {
             $rows += @{ Type = "reverse"; Remote = $matches[1]; Local = $matches[2]; Text = (T "PortRowReverse" @($matches[1], $matches[2])) }
         }
     }
-    foreach ($ln in ((Invoke-Adb "forward --list" 4000) -split "`r?`n")) {
+    foreach ($ln in ($forward.Output -split "`r?`n")) {
         if ($ln.Trim() -match '^(\S.*?)\s+(tcp:\d+)\s+(\S+)$' -and $matches[1] -ceq $serial) {
             $rows += @{ Type = "forward"; Local = $matches[2]; Remote = $matches[3]; Text = (T "PortRowForward" @($matches[2], $matches[3])) }
         }
@@ -261,7 +272,15 @@ function Get-PortForwards([string]$serial) {
 }
 
 function Update-PortList($ui) {
-    $ui.Entries = @(Get-PortForwards $ui.Serial)
+    $ui.Verified = $false
+    try { $entries = @(Get-PortForwards $ui.Serial) }
+    catch {
+        $ui.Error.Text = T 'NotVerified'
+        $ui.Remove.Enabled = $false
+        return
+    }
+    $ui.Verified = $true
+    $ui.Entries = $entries
     $ui.List.Items.Clear()
     foreach ($e in $ui.Entries) { [void]$ui.List.Items.Add($e.Text) }
     if (-not $ui.Entries.Count) { [void]$ui.List.Items.Add((T "PortNone")) }
@@ -275,7 +294,7 @@ function Add-PortForward($ui) {
     if (-not [int]::TryParse($ui.Pc.Text.Trim(), [ref]$pc) -or $pc -lt 1 -or $pc -gt 65535) { $ui.Error.Text = T "PortInvalid"; [void]$ui.Pc.Focus(); return }
     $what = if ($ui.Type.SelectedIndex -eq 0) { "reverse tcp:$phone tcp:$pc" } else { "forward tcp:$pc tcp:$phone" }
     $reply = Invoke-AdbUtf8 "-s `"$($ui.Serial)`" $what" 5000
-    if (-not $reply.Success) { $ui.Error.Text = Format-ShortText $reply.Error }
+    if (-not (Test-AdbSuccess $reply)) { $ui.Error.Text = T 'NotVerified'; return }
     Update-PortList $ui
 }
 
@@ -284,8 +303,12 @@ function Remove-PortForward($ui) {
     if ($i -lt 0 -or $i -ge $ui.Entries.Count) { return }
     $e = $ui.Entries[$i]
     $what = if ($e.Type -eq "reverse") { "reverse --remove $($e.Remote)" } else { "forward --remove $($e.Local)" }
-    [void](Invoke-AdbUtf8 "-s `"$($ui.Serial)`" $what" 4000)
+    $reply = Invoke-AdbUtf8 "-s `"$($ui.Serial)`" $what" 4000
+    if (-not (Test-AdbSuccess $reply)) { $ui.Error.Text = T 'NotVerified'; return }
     Update-PortList $ui
+    if (-not $ui.Verified) { return }
+    $remaining = @($ui.Entries | Where-Object { $_.Type -eq $e.Type -and $_.Local -eq $e.Local -and $_.Remote -eq $e.Remote })
+    $ui.Error.Text = if ($remaining.Count) { T 'NotVerified' } else { '' }
 }
 
 function Show-PortForwardDialog {
@@ -316,7 +339,7 @@ function Show-PortForwardDialog {
     $ui.Remove.Add_Click({ Remove-PortForward $ui })
     $close = New-AppButton (T "BtnClose")
     $close.DialogResult = 'Cancel'
-    $list.Add_SelectedIndexChanged({ $ui.Remove.Enabled = ($ui.List.SelectedIndex -ge 0 -and $ui.List.SelectedIndex -lt $ui.Entries.Count) })
+    $list.Add_SelectedIndexChanged({ $ui.Remove.Enabled = ($ui.Verified -and $ui.List.SelectedIndex -ge 0 -and $ui.List.SelectedIndex -lt $ui.Entries.Count) })
     $form.Controls.Add($grid)
     $form.Controls.Add((New-ButtonRow @($add, $ui.Remove, $close)))
     $form.CancelButton = $close

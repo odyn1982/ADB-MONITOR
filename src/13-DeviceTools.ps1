@@ -238,6 +238,8 @@ function Export-PackageApk([string]$serial, [string]$pkg) {
 function Clear-PhoneAppCaches {
     $serial = Get-RequiredSerial (T "TrimCacheTitle")
     if (-not $serial) { return }
+    if (-not (Confirm-SafeAction (T 'ClearCacheAsk' @($script:ActiveModel, $serial)) (T 'TrimCacheTitle'))) { return }
+    if ($serial -cne $script:ActiveSerial) { return }
     $res = Invoke-NamedOperation (T "TrimCacheRunning") { Invoke-AdbUtf8 "-s `"$serial`" shell pm trim-caches 999999999999" 30000 }
     $text = "$($res.Output) $($res.Error)"
     if ($res.Success -and $text -notmatch 'Exception|Error|Permission denied') { Complete-Job (T "TrimCacheTitle") (T "TrimCacheDone") }

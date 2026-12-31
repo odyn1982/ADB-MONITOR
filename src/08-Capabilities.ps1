@@ -69,9 +69,9 @@ function Get-DeviceCapabilities([string]$serial) {
 function Request-DeviceCapabilities {
     # Background version: the su question on the phone (Magisk) never freezes the program.
     $ctx = @{ Serial = $script:ActiveSerial; Generation = $script:Generation }
-    [void](Start-AdbAsync 'caps' "-s `"$($ctx.Serial)`" shell `"$($script:CapsShellCmd)`"" 8000 {
+    if (-not (Start-AdbAsync 'caps' "-s `"$($ctx.Serial)`" shell `"$($script:CapsShellCmd)`"" 8000 {
         param($reply, $ctx) Complete-CapsRead (ConvertFrom-CapsText $reply.Output) $ctx
-    } $ctx)
+    } $ctx)) { $script:CapsSerial = '' }
 }
 
 function Complete-CapsRead($info, $ctx) {
@@ -84,10 +84,10 @@ function Complete-CapsRead($info, $ctx) {
     }
     if (-not $info.NeedsSuTest) { $script:DeviceCaps = New-DeviceCaps $ctx.Serial $info ''; return }
     $ctx.Info = $info
-    [void](Start-AdbAsync 'caps-su' "-s `"$($ctx.Serial)`" shell `"su -c id`"" 4000 {
+    if (-not (Start-AdbAsync 'caps-su' "-s `"$($ctx.Serial)`" shell `"su -c id`"" 4000 {
         param($reply, $ctx)
         if (Test-CallTarget $ctx) { $script:DeviceCaps = New-DeviceCaps $ctx.Serial $ctx.Info $reply.Output }
-    } $ctx)
+    } $ctx)) { $script:CapsSerial = '' }
 }
 
 function Get-CapsSummary {

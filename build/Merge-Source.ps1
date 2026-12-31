@@ -29,6 +29,12 @@ foreach ($item in @{ Name = 'UninstallBatBase64'; File = 'Uninstall_ADB_Monitor.
     $embedded = $line.Replace($embedded, ('$1= "' + $data + '"'))
 }
 
+# The installed app and the standalone wizard must agree even after an interrupted migration.
+$recovery = [regex]'(?ms)^function Merge-RecoveryNotes\(.*?^\}'
+if (-not $recovery.IsMatch($merged) -or $recovery.Match($merged).Value -cne $recovery.Match($embedded).Value) {
+    throw 'Keep Merge-RecoveryNotes in 01-State and the installer in sync.'
+}
+
 $results = @(
     @{ Path = $target; Text = $merged; Bom = $true; Info = "$($paths.Count) parts from src" }
     @{ Path = $installer; Text = $embedded; Bom = $false; Info = 'uninstaller and README_TOOLS.txt inside' }

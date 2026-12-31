@@ -95,9 +95,9 @@ function Get-UadEntry([string]$pkg) {
     return $null
 }
 
-function Get-PackageRisk([string]$pkg) {
+function Get-PackageRisk([string]$pkg, $entry = $null) {
     if ($script:CriticalPackages -contains $pkg) { return @{ Level = "Blocked"; Reason = (T "RiskCritical") } }
-    $u = Get-UadEntry $pkg
+    $u = if ($PSBoundParameters.ContainsKey('entry')) { $entry } else { Get-UadEntry $pkg }
     if ($u) {
         if ($u.Removal -eq "Unsafe") { return @{ Level = "Blocked"; Reason = (T "RiskUadUnsafe") } }
         if ($u.Removal -eq "Expert") { return @{ Level = "Warn"; Reason = (T "RiskUadExpert") } }

@@ -133,7 +133,14 @@ function Save-CrashBlock([string]$block) {
         $file = Join-Path (Get-LogDirectory) ("Crashes_$(Get-SafeFileName $script:ActiveModel)_" + (Get-Date).ToString("yyyy-MM-dd") + ".txt")
         $text = "`r`n===== " + (Get-Date).ToString("yyyy-MM-dd HH:mm:ss") + " =====`r`n" + $block.TrimEnd() + "`r`n"
         [System.IO.File]::AppendAllText($file, $text, (New-Object System.Text.UTF8Encoding($false)))
-    } catch { Write-AppLog "Crash log write" $_ }
+        $script:CrashWriteWarning = $false
+    } catch {
+        Write-AppLog 'Crash log write' $_
+        if (-not $script:CrashWriteWarning) {
+            $script:CrashWriteWarning = $true
+            Complete-Job (T 'LogcatErrTitle') $_.Exception.Message 'warn' '' $script:CrashSerial
+        }
+    }
 }
 
 function Show-CrashEvents([object[]]$events) {
@@ -147,7 +154,7 @@ function Show-CrashEvents([object[]]$events) {
 }
 
 # --- Logcat of one app (--pid, Android 7+) ---
-function Save-AppLogcat([string]$serial, [string]$pkg) {
+function Save-AppLogcat([string]$serial, [string]$pkg, [bool]$errorsOnly = $false) {
     if (-not $serial -or $pkg -notmatch '^[A-Za-z0-9_.]+$') { return }
     if ($script:DeviceCaps -and $script:DeviceCaps.Sdk -gt 0 -and $script:DeviceCaps.Sdk -lt 24) {
         Show-Balloon (T "AppLogTitle") (T "AppLogOldAndroid") ([System.Windows.Forms.ToolTipIcon]::Warning)
@@ -156,11 +163,15 @@ function Save-AppLogcat([string]$serial, [string]$pkg) {
     $pids = @([string](Invoke-Adb "-s `"$serial`" shell pidof $pkg" 5000) -split '\s+' | Where-Object { $_ -match '^\d+$' })
     if ($pids.Count -eq 0) { Show-Balloon (T "AppLogTitle") (T "AppLogNotRunning" @($pkg)) ([System.Windows.Forms.ToolTipIcon]::Warning); return }
     try {
-        $res = Invoke-AdbUtf8 "-s `"$serial`" logcat -d -v threadtime --pid=$($pids[0])" 30000
-        if (-not $res.Success) { throw $res.Error }
-        $header = Get-DeviceLogHeader $serial "Logcat: $pkg (PID $($pids[0]), 1/$($pids.Count))"
+        $filter = if ($errorsOnly) { ' *:E' } else { '' }
+        $parts = foreach ($processId in $pids) {
+            $res = Invoke-AdbUtf8 "-s `"$serial`" logcat -d -v threadtime --pid=$processId$filter" 30000
+            if (-not $res.Success) { throw $res.Error }
+            if ($res.Output) { "PID $processId`r`n$($res.Output)" }
+        }
+        $header = Get-DeviceLogHeader $serial "Logcat: $pkg (PID $($pids -join ', '))$filter"
         $file = Join-Path (Get-LogDirectory) ("Logcat_App_$(Get-SafeFileName $pkg)_" + (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss-fff") + ".txt")
-        Complete-LogSave (T "AppLogTitle") $file ($header + $(if ($res.Output) { $res.Output } else { T 'LogcatEmpty' }))
+        Complete-LogSave (T "AppLogTitle") $file ($header + $(if ($parts) { $parts -join "`r`n" } else { T 'LogcatEmpty' }))
     } catch {
         Write-AppLog "Save-AppLogcat" $_
         Complete-Job (T "AppLogTitle") $_.Exception.Message 'error'

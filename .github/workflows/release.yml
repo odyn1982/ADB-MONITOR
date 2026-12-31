@@ -25,16 +25,7 @@ jobs:
           $cfg.Run.Exit = $true
           Invoke-Pester -Configuration $cfg
 
-      - name: Sign adb_monitor.ps1 (only when the certificate secrets exist)
-        shell: powershell
-        env:
-          SIGNING_CERT_PFX_BASE64: ${{ secrets.SIGNING_CERT_PFX_BASE64 }}
-          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
-        run: |
-          if ($env:SIGNING_CERT_PFX_BASE64) { .\build\Sign-Scripts.ps1 } else { Write-Host 'No signing certificate configured - skipping.' }
-
-      - name: Build installer ZIP and SHA-256
-        id: pack
+      - name: Prepare release files
         shell: powershell
         run: |
           $ver = $env:GITHUB_REF_NAME -replace '^v', ''
@@ -49,6 +40,21 @@ jobs:
           New-Item -ItemType Directory -Path (Join-Path $stage 'tools') -Force | Out-Null
           Copy-Item -LiteralPath tools\README_TOOLS.txt -Destination (Join-Path $stage 'tools')
           .\build\Build-Launcher.ps1 -OutputDirectory $stage
+      - name: Seal release and sign when configured
+        env:
+          SIGNING_CERT_PFX_BASE64: ${{ secrets.SIGNING_CERT_PFX_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        shell: powershell
+        run: .\build\Seal-Release.ps1 -Stage (Join-Path $env:RUNNER_TEMP 'stage')
+
+      - name: Build installer ZIP and SHA-256
+        id: pack
+        shell: powershell
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          $check = Start-Process -FilePath (Join-Path $stage 'ADB_Monitor.exe') -ArgumentList '--check' -WindowStyle Hidden -PassThru -Wait
+          if ($check.ExitCode -ne 0) { throw 'Final launcher check failed' }
           $zip = "ADB_Monitor_v${ver}_Installer.zip"
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
@@ -56,6 +62,10 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           [System.IO.File]::WriteAllText("$zip.sha256", "$hash  $zip`n")
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "zip=$zip`n")
+
+      - name: Check final ZIP, shortcuts, upgrade and removal
+        shell: powershell
+        run: .\tests\Install-Smoke.ps1 -Lang PL -ReleaseZip (Join-Path (Get-Location) '${{ steps.pack.outputs.zip }}')
 
       - name: Publish GitHub release
         uses: actions/github-script@v7

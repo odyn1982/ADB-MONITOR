@@ -1,13 +1,9 @@
 ﻿# --- Self-update integrity: SHA-256 from GitHub (asset digest or checksum file) ---
 function Get-Sha256FromChecksumText([string]$text, [string]$fileName, [bool]$allowBareHash = $true) {
     $lines = @(([string]$text -split "`r?`n") | Where-Object { $_.Trim() })
-    $hashes = @()
     foreach ($ln in $lines) {
         if ($ln -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
             if ($matches[2] -ieq $fileName) { return $matches[1].ToLowerInvariant() }
-            $hashes += $matches[1]
-        } elseif ($ln -match '^\s*([0-9a-fA-F]{64})\s*$') {
-            $hashes += $matches[1]
         }
     }
     if ($allowBareHash -and $lines.Count -eq 1 -and $lines[0].Trim() -match '^[a-fA-F0-9]{64}$') { return $lines[0].Trim().ToLowerInvariant() }
@@ -27,14 +23,25 @@ function Get-ReleaseAssetSha256($rel, $asset) {
 
 # Disconnect host sessions and request USB mode for classic tcpip connections.
 function Disconnect-AdbWifiSecure {
+    # Never switch another phone to USB merely because it also uses 5555.
+    $endpoint = $script:TcpEndpoint
     $ok = $true
-    foreach ($d in @($script:ConnectedDevices)) {
-        if ($d.Type -eq "Wi-Fi" -and $d.Serial -match ':5555$') {
-            # The host cannot independently verify the phone's listening ports.
-            if (-not (Test-AdbSuccess (Invoke-AdbUtf8 "-s `"$($d.Serial)`" usb" 5000))) { $ok = $false }
+    if ($endpoint) {
+        $found = @($script:ConnectedDevices | Where-Object { $_.Type -eq 'Wi-Fi' -and $_.Serial -ceq $endpoint })
+        $ok = $false
+        if ($found.Count -eq 1) {
+            $identity = Invoke-AdbUtf8 "-s `"$endpoint`" shell getprop ro.serialno" 4000
+            if ($identity.Cancelled) { return $false }
+            if ($identity.Success -and $script:TcpOwner -and $identity.Output.Trim() -ceq $script:TcpOwner) {
+                $reply = Invoke-AdbUtf8 "-s `"$endpoint`" usb" 5000
+                if ($reply.Cancelled) { return $false }
+                $ok = (Test-AdbSuccess $reply) -and $reply.Output -match 'restarting in USB mode'
+                if ($ok) { $script:TcpEndpoint = ''; $script:TcpOwner = ''; Save-MonitorConfig }
+            }
         }
     }
     $disconnect = Invoke-AdbUtf8 'disconnect' 4000
+    if ($disconnect.Cancelled) { return $false }
     $check = Invoke-AdbUtf8 'devices' 4000
     $left = @($check.Output -split "`r?`n" | ForEach-Object { ConvertFrom-AdbDeviceLine $_.Trim() } | Where-Object { $_ -and $_.Type -eq 'Wi-Fi' })
     return ($ok -and (Test-AdbSuccess $disconnect) -and $check.Success -and $left.Count -eq 0)
@@ -44,9 +51,10 @@ function Disconnect-AdbWifiSecure {
 function ConvertFrom-MdnsServices([string]$text) {
     $list = @()
     foreach ($raw in ([string]$text -split "`r?`n")) {
-        if ($raw -match '^\s*(\S+)\s+(_adb-tls-connect|_adb-tls-pairing|_adb)\._tcp\.?\s+(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\s*$') {
+        if ($raw -match '^\s*(.+?)\s+(_adb-tls-connect|_adb-tls-pairing|_adb)\._tcp\.?\s+(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\s*$') {
             $kind = switch ($matches[2]) { "_adb-tls-pairing" { "pair" } default { "connect" } }
-            $list += @{ Name = $matches[1]; Kind = $kind; Address = "$($matches[3]):$($matches[4])" }
+            $address = "$($matches[3]):$($matches[4])"
+            if (Test-PairAddress $address) { $list += @{ Name = $matches[1]; Kind = $kind; Address = $address } }
         }
     }
     return $list
@@ -62,7 +70,7 @@ function Request-MdnsList($ui) {
 
 function Complete-MdnsList($reply, $ui) {
     if ($ui.Form.IsDisposed) { return }
-    $ui.Found = @(ConvertFrom-MdnsServices $reply.Output)
+    $ui.Found = @(if ($reply.Success) { ConvertFrom-MdnsServices $reply.Output })
     $ui.List.Items.Clear()
     foreach ($svc in $ui.Found) {
         $row = $ui.List.Items.Add($svc.Address)
@@ -75,8 +83,9 @@ function Complete-MdnsList($reply, $ui) {
 }
 
 function Connect-MdnsSelection($ui) {
-    if ($ui.List.SelectedIndices.Count -eq 0) { return }
+    if ($ui.List.SelectedIndices.Count -eq 0 -or (Test-AsyncPending 'mdns-connect')) { return }
     $svc = $ui.Found[$ui.List.SelectedIndices[0]]
+    if (-not (Test-PairAddress $svc.Address)) { return }
     if ($svc.Kind -eq 'pair') { $ui.Next = 'pair'; $ui.PairAddress = $svc.Address; $ui.Form.DialogResult = 'OK'; return }
     $ui.Status.Text = T 'PairConnecting' @($svc.Address)
     $ui.Go.Enabled = $false

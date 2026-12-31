@@ -37,7 +37,9 @@ Invoke-Pester .\tests
 .\tests\Run-Smoke.ps1 -Lang PL
 ```
 
-Raporty: [audyt wersji 2.8.0](docs/AUDIT_2.8.0_PL.md) i [co zostało poprawione w 3.0.0](docs/AUDIT_FIXES_3.0.0.md).
+[Audyt funkcjonalny 3.0.0](docs/audit-functional-3.0.0/AUDYT_ADB_MONITOR_3.0.0_PL.md) obejmuje 32 ustalenia. [Raport poprawek 3.0.1](docs/AUDIT_FIXES_3.0.1.md) opisuje zmiany, wyniki i ograniczenia testów.
+
+Wcześniejsze raporty obejmują [audyt wersji 2.8.0](docs/AUDIT_2.8.0_PL.md) i [co zostało poprawione w 3.0.0](docs/AUDIT_FIXES_3.0.0.md).
 
 ---
 

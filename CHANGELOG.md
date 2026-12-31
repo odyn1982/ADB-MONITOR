@@ -2,6 +2,24 @@
 
 Wszystkie istotne zmiany w projekcie. Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
+## [3.0.1] — 2026-12-31
+
+[Audyt funkcjonalny 3.0.0](docs/audit-functional-3.0.0/AUDYT_ADB_MONITOR_3.0.0_PL.md) i [raport poprawek](docs/AUDIT_FIXES_3.0.1.md).
+
+- Ręczny wybór telefonu od razu blokuje akcje dla poprzedniego urządzenia. Można włączyć zapamiętywanie wybranego telefonu USB. Historia zadań rozróżnia urządzenia.
+- Kopiowanie na telefon korzysta z nazw tymczasowych. Nagrywanie zatrzymuje tylko własną sesję. Niedostępny folder wyników wymaga decyzji użytkownika.
+- Po uśpieniu można ponowić przerwane odczyty. Lista aplikacji powstaje w tle i wymaga kompletu danych. Sprawdzenie ABI poprzedza potwierdzenie zgodności APK.
+- Wznowienie ładowania jest dostępne bez ADB. Migracja zachowuje zapisy odzyskiwania. Sterowanie gniazdkiem wymaga potwierdzenia stanu.
+- Zmiany obejmują też ADB przez Wi-Fi, logcat, mDNS, przerwanie wieloetapowych poleceń, ustawienia narzędzi oraz obsługę procesów zewnętrznych.
+- Instalator sprawdza pakiet i ADB przed podmianą plików. Skróty prowadzą do programu EXE. Aktualizator sprawdza sumy plików i czeka na gotowość nowej wersji.
+- Publikacja wymaga udanego testu instalacji z gotowego ZIP na Windows.
+
+### English
+
+- Device selection, transfers, recording, interrupted reads and charging recovery now track the intended phone.
+- App list parsing runs in the background. APK checks distinguish missing data from confirmed compatibility.
+- The installer validates ADB and the release files, backs up replaced files and uses the EXE launcher. Updates verify payload hashes and wait for application startup.
+
 ## [3.0.0] — 2026-12-25
 
 Wydanie po [audycie wersji 2.8.0](docs/AUDIT_2.8.0_PL.md). Każde ustalenie i jego poprawkę opisuje

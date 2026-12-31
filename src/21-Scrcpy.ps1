@@ -187,11 +187,20 @@ function Stop-Gnirehtet([bool]$notifyUser = $false) {
     if (-not $script:GnirehtetProcess) { return }
     $p = $script:GnirehtetProcess
     $script:GnirehtetProcess = $null
-    Stop-ToolProcess $p
-    if ($script:GnirehtetSerial -and $script:GnirehtetPath) {
-        [void](Invoke-ToolCapture $script:GnirehtetPath "stop `"$($script:GnirehtetSerial)`"" 8000 (Split-Path -Parent $script:GnirehtetPath))
+    $ok = $false
+    try {
+        if (-not $p.HasExited) { $p.Kill() }
+        $ok = $p.WaitForExit(1500)
+    } catch { Write-AppLog 'Stop gnirehtet' $_ }
+    if ($ok) { $p.Dispose() } else { $script:GnirehtetProcess = $p }
+    if ($ok -and $script:GnirehtetSerial -and $script:GnirehtetPath) {
+        $reply = Invoke-ToolCapture $script:GnirehtetPath "stop `"$($script:GnirehtetSerial)`"" 8000 (Split-Path -Parent $script:GnirehtetPath)
+        $ok = ($null -ne $reply.ExitCode -and $reply.ExitCode -eq 0 -and $reply.Text -notmatch 'ERROR|failed|denied|offline')
+    } else { $ok = $false }
+    if ($notifyUser) {
+        if ($ok) { Complete-Job 'gnirehtet' (T 'GnirStopped') 'ok' '' $script:GnirehtetSerial }
+        else { Complete-Job 'gnirehtet' (T 'LinkStopUnknown') 'warn' '' $script:GnirehtetSerial }
     }
-    if ($notifyUser) { Complete-Job "gnirehtet" (T "GnirStopped") }
 }
 
 # --- Watching external programs that may end by themselves ---
@@ -200,7 +209,7 @@ function Update-ExternalTools {
     if ($script:GnirehtetProcess -and $script:GnirehtetProcess.HasExited) {
         $script:GnirehtetProcess.Dispose()
         $script:GnirehtetProcess = $null
-        Complete-Job "gnirehtet" (T "GnirStopped") 'warn'
+        Complete-Job 'gnirehtet' (T 'LinkStopUnknown') 'warn' '' $script:GnirehtetSerial
     }
     if ($script:OtgProcess -and $script:OtgProcess.HasExited) { Complete-OtgSession }
 }

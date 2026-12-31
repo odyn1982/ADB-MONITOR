@@ -1,37 +1,34 @@
 ﻿# --- App manager: one reading of the phone's app lists, a table and the actions on one app ---
-$script:AppListCmd = 'echo ===ALL===; pm list packages --user 0 -u; echo ===INST===; pm list packages --user 0; echo ===SYS===; pm list packages --user 0 -s; echo ===DIS===; pm list packages --user 0 -d; echo ===END==='
+$script:AppListCmd = 'echo ===ALL=== && pm list packages --user 0 -u && echo ===INST=== && pm list packages --user 0 && echo ===SYS=== && pm list packages --user 0 -s && echo ===DIS=== && pm list packages --user 0 -d && echo ===END==='
 
 function ConvertFrom-PackageSection([string]$text) {
     $set = New-Object 'System.Collections.Generic.HashSet[string]'
-    foreach ($line in ($text -split "`r?`n")) { if ($line.Trim() -match '^package:(\S+)$') { [void]$set.Add($matches[1]) } }
+    foreach ($line in ($text -split "`r?`n")) {
+        if (-not $line.Trim()) { continue }
+        if ($line.Trim() -notmatch '^package:([a-zA-Z0-9_.]+)$') { return $null }
+        [void]$set.Add($matches[1])
+    }
     return , $set
 }
 
 function ConvertFrom-AppListText([string]$text) {
     # $null when the answer is not complete: a cut-off list would show installed apps as removed.
-    if ($text -notmatch '===END===') { return $null }
-    $all = ConvertFrom-PackageSection (Get-MarkedSection $text 'ALL')
-    $installed = ConvertFrom-PackageSection (Get-MarkedSection $text 'INST')
-    $system = ConvertFrom-PackageSection (Get-MarkedSection $text 'SYS')
-    $disabled = ConvertFrom-PackageSection (Get-MarkedSection $text 'DIS')
-    if ($installed.Count -eq 0 -or -not $all.IsSupersetOf($installed)) { return $null }
+    if ($text -notmatch '(?s)^\s*===ALL===(.*?)===INST===(.*?)===SYS===(.*?)===DIS===(.*?)===END===\s*$') { return $null }
+    $sections = $matches
+    $all = ConvertFrom-PackageSection $sections[1]
+    $installed = ConvertFrom-PackageSection $sections[2]
+    $system = ConvertFrom-PackageSection $sections[3]
+    $disabled = ConvertFrom-PackageSection $sections[4]
+    if (-not $installed.Count -or $null -eq $system -or $null -eq $disabled -or $null -eq $all) { return $null }
+    if (-not $all.IsSupersetOf($installed) -or -not $all.IsSupersetOf($system) -or -not $installed.IsSupersetOf($disabled)) { return $null }
+    if ($null -eq $script:UadList) { [void](Import-UadList) }
     $apps = foreach ($pkg in ($all | Sort-Object)) {
         $state = if (-not $installed.Contains($pkg)) { 'removed' } elseif ($disabled.Contains($pkg)) { 'disabled' } else { 'enabled' }
-        @{ Pkg = $pkg; State = $state; System = $system.Contains($pkg); Name = [string]$script:AppLabels[$pkg]; Risk = (Get-PackageRisk $pkg).Level; Info = '' }
+        $entry = $script:UadList[$pkg]
+        @{ Pkg = $pkg; State = $state; System = $system.Contains($pkg); Name = [string]$script:AppLabels[$pkg]
+           Risk = (Get-PackageRisk $pkg -entry $entry).Level; Info = [string]$entry.Description }
     }
-    foreach ($app in $apps) { $u = Get-UadEntry $app.Pkg; if ($u) { $app.Info = [string]$u.Description } }
     return , @($apps)
-}
-
-function Test-AppCategory($app, [int]$category) {
-    switch ($category) {
-        0 { return ($app.State -ne 'removed' -and -not $app.System) }
-        1 { return ($app.State -ne 'removed' -and $app.System) }
-        2 { return ($app.State -eq 'disabled') }
-        3 { return ($app.State -ne 'removed') }
-        4 { return ($app.State -eq 'removed') }
-    }
-    return $false
 }
 
 function Select-Apps([object[]]$apps, [int]$category, [string]$query) {
@@ -40,7 +37,11 @@ function Select-Apps([object[]]$apps, [int]$category, [string]$query) {
     $found = New-Object System.Collections.Generic.List[object]
     $cmp = [System.StringComparison]::OrdinalIgnoreCase
     foreach ($a in $apps) {
-        if (-not (Test-AppCategory $a $category)) { continue }
+        if (($category -eq 0 -and ($a.System -or $a.State -eq 'removed')) -or
+            ($category -eq 1 -and (-not $a.System -or $a.State -eq 'removed')) -or
+            ($category -eq 2 -and $a.State -ne 'disabled') -or
+            ($category -eq 3 -and $a.State -eq 'removed') -or
+            ($category -eq 4 -and $a.State -ne 'removed') -or $category -notin 0,1,2,3,4) { continue }
         if ($q -and $a.Pkg.IndexOf($q, $cmp) -lt 0 -and $a.Name.IndexOf($q, $cmp) -lt 0 -and $a.Info.IndexOf($q, $cmp) -lt 0) { continue }
         $found.Add($a)
     }
@@ -179,7 +180,7 @@ function Update-AppDetails($ui) {
     $ui.Title.Text = if ($app.Name) { "$($app.Name) $([char]0x00B7) $($app.Pkg)" } else { $app.Pkg }
     $risk = Get-PackageRisk $app.Pkg
     $ui.Info.Text = ((@($risk.Reason, (Get-PackageInfoLine $app.Pkg)) | Where-Object { $_ }) -join ' ')
-    Request-AppVersion $ui $app
+    if ($usable) { Request-AppVersion $ui $app }
 }
 
 function Request-AppVersion($ui, $app) {
@@ -194,21 +195,44 @@ function Request-AppVersion($ui, $app) {
     } @{ Ui = $ui; App = $app })
 }
 
+function Start-AppListParse($reply, $ui) {
+    if (-not $reply.Success -or $ui.Form.IsDisposed) { Complete-AppList $reply $ui; return }
+    # Bind input as data. The worker only receives the parser and read-only snapshots, never controls.
+    $code = 'param($data)' + "`n"
+    foreach ($name in 'ConvertFrom-PackageSection','ConvertFrom-AppListText','Get-PackageRisk','T') {
+        $code += "function $name {" + (Get-Item "function:$name").Definition + "}`n"
+    }
+    $code += '$script:UadList=$data.Uad; $script:AppLabels=$data.Labels; $script:CriticalPackages=$data.Critical; $script:WarnPackagePatterns=$data.Warn; $script:Strings=$data.Strings; $script:Lang=$data.Lang; @{ Apps = ConvertFrom-AppListText $data.Text }'
+    $data = @{ Text = $reply.Output; Uad = $script:UadList; Labels = $script:AppLabels; Critical = $script:CriticalPackages
+               Warn = $script:WarnPackagePatterns; Strings = $script:Strings; Lang = $script:Lang }
+    if (-not (Start-ScriptAsync 'apps-parse' $code 20000 {
+        param($result, $ctx)
+        if ($result.Success) { $result.Parsed = $true; $result.Apps = $result.Items[0].Apps }
+        Complete-AppList $result $ctx.Ui
+    } @{ Ui = $ui } $data)) { Complete-AppList (New-AdbReply $false '' (T 'ReadInterrupted')) $ui }
+}
+
 function Request-AppList($ui) {
+    if ($ui.Busy) { return }
+    $script:ReadingApps = $ui
     $ui.Busy = $true
     $ui.Refresh.Enabled = $false
     Set-AppManagerStatus $ui (T 'AppMgrLoading') 'Muted'
     Update-AppDetails $ui
-    if (-not (Start-AdbAsync 'apps' "-s `"$($ui.Serial)`" shell `"$($script:AppListCmd)`"" 20000 { param($reply, $ctx) Complete-AppList $reply $ctx.Ui } @{ Ui = $ui })) {
+    if (-not (Start-AdbAsync 'apps' "-s `"$($ui.Serial)`" shell `"$($script:AppListCmd)`"" 20000 { param($reply, $ctx) Start-AppListParse $reply $ctx.Ui } @{ Ui = $ui })) {
         Complete-AppList (New-AdbReply $false '' (T 'NoAdbConnected')) $ui
     }
 }
 
 function Complete-AppList($reply, $ui) {
+    if ($script:ReadingApps -eq $ui) { $script:ReadingApps = $null }
     if ($ui.Form.IsDisposed) { return }
     $ui.Busy = $false
     $ui.Refresh.Enabled = $true
-    $apps = if ($reply.Success) { ConvertFrom-AppListText $reply.Output } else { $null }
+    $apps = $null
+    if ($reply.Success) {
+        if ($reply.Parsed) { $apps = $reply.Apps } else { $apps = ConvertFrom-AppListText $reply.Output }
+    }
     if ($null -eq $apps) {
         # The previous list stays visible, but nothing can be done with outdated data.
         $ui.Failed = $true
@@ -326,7 +350,10 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     $ui = $form.Tag
     $ui.List.Add_RetrieveVirtualItem({ param($s, $e) $e.Item = New-AppRow $s.FindForm().Tag.Shown[$e.ItemIndex] })
     $ui.List.Add_SelectedIndexChanged({ Update-AppDetails $ui })
-    $ui.Search.Add_TextChanged({ Update-AppFilter $ui })
+    $filterTimer = New-Object Windows.Forms.Timer
+    $filterTimer.Interval = 150
+    $filterTimer.Add_Tick({ $filterTimer.Stop(); Update-AppFilter $ui })
+    $ui.Search.Add_TextChanged({ $filterTimer.Stop(); $filterTimer.Start() })
     $ui.Category.Add_SelectedIndexChanged({ Update-AppFilter $ui })
     $ui.Refresh.Add_Click({ Request-AppList $ui })
     $ui.Uad.Add_Click({ Update-UadList; Update-AppRisks $ui })
@@ -337,5 +364,5 @@ function Show-AppManagerDialog([int]$initialCategory = 0) {
     })
     $form.Add_Shown({ [void]$ui.Search.Focus(); Request-AppList $ui })
     try { [void](Show-AppDialog $form) }
-    finally { Stop-AsyncCalls 'app*'; $form.Dispose() }
+    finally { $filterTimer.Dispose(); $script:ReadingApps = $null; Stop-AsyncCalls 'app*'; $form.Dispose() }
 }

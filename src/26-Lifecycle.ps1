@@ -1,6 +1,7 @@
 ﻿# --- Start, sleep and end of the Windows session ---
 function Show-StartNotices {
     # At most one window: first what went wrong with the settings, then one question about updates.
+    if ($script:MigrationFailed) { Show-Balloon 'ADB Monitor' (T 'RecoveryDamaged') ([Windows.Forms.ToolTipIcon]::Warning) }
     if ($script:ConfigDamaged) { Show-Balloon 'ADB Monitor' (T 'ConfigDamagedBody' @("$($script:MonitorConfigFile).damaged")) ([System.Windows.Forms.ToolTipIcon]::Warning) }
     if ($script:FirstRun) { Save-MonitorConfig; Show-Panel }
     Request-RecoveryNotice
@@ -10,11 +11,21 @@ function Show-StartNotices {
     if ($choice) { Set-UpdateConsent ($choice -eq 'weekly') }
 }
 
+function Suspend-DeviceReads {
+    $script:Generation++
+    $script:LastState = 'retry'
+    Set-BatteryDisplay $null
+    Stop-AdbReads
+    Stop-AsyncCalls 'plug'
+    Stop-AsyncCalls 'plugtest'
+    $script:ChargeLimitNotified = $false
+    $script:LastBatteryCheck = [DateTime]::MinValue
+}
+
 function Resume-AfterSleep {
     # Everything measured before the sleep is old: read it again, without counting old failures.
     $script:ProbeFailures = 0
-    $script:LastBatteryCheck = [DateTime]::MinValue
-    Stop-AdbReads
+    Suspend-DeviceReads
     Stop-DeviceTracker
     $script:TrackerLastStart = [DateTime]::MinValue
     [void](Start-DelayedCall 'resume' 2000 { Request-StatusRefresh $false })
@@ -25,6 +36,7 @@ function Close-ForSessionEnd {
     if ($script:ExitRequested -or $script:SessionEnding) { return }
     # Another program may still stop the shutdown and Windows does not tell. If this program is alive a minute later, it goes on.
     $script:SessionEnding = $true
+    Suspend-DeviceReads
     [void](Start-DelayedCall 'session-end' 60000 {
         $script:SessionEnding = $false
         Write-AppLog 'Windows did not close the program: monitoring goes on'

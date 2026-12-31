@@ -175,10 +175,14 @@ function Get-ApkVerdict($info, [int]$deviceSdk, $installed) {
     $wrongAbi = ($installed -and $installed.Abis.Count -and $apkAbis.Count -and -not @($apkAbis | Where-Object { $installed.Abis -contains $_ }).Count)
     if ($deviceSdk -gt 0 -and $minSdk -gt $deviceSdk) { $lines += @{ Kind = 'Danger'; Text = (T "ApkInfoTooNew" @($minSdk, $deviceSdk)) } }
     elseif ($wrongAbi) { $lines += @{ Kind = 'Danger'; Text = (T 'ApkWrongAbi' @(($apkAbis -join ', '), ($installed.Abis -join ', '))) } }
-    elseif ($deviceSdk -gt 0) { $lines += @{ Kind = 'Success'; Text = (T 'ApkCompatible') } }
+    elseif ($deviceSdk -gt 0 -and $installed -and $minSdk -gt 0 -and (-not $apkAbis.Count -or $installed.Abis.Count)) { $lines += @{ Kind = 'Success'; Text = (T 'ApkCompatible') } }
     else { $lines += @{ Kind = 'Warning'; Text = (T 'ApkCompatUnknown') } }
     if (-not $installed) { return $lines }
-    if ($installed.VersionCode -eq 0) { $lines += @{ Kind = 'Success'; Text = (T 'ApkNewInstall') }; return $lines }
+    if ($installed.VersionCode -eq 0) {
+        if ($installed.Absent) { $lines += @{ Kind = 'Success'; Text = (T 'ApkNewInstall') } }
+        else { $lines += @{ Kind = 'Warning'; Text = (T 'NotVerified') } }
+        return $lines
+    }
     $code = 0L
     [void][long]::TryParse([string]$info.VersionCode, [ref]$code)
     $versions = @($installed.VersionName, $info.VersionName)
@@ -196,6 +200,7 @@ function Update-ApkVerdict($ui, $installed) {
         $ui.Lines[$i].Text = if ($has) { "$($marks[$lines[$i].Kind]) $($lines[$i].Text)" } else { '' }
         if ($has) { $ui.Lines[$i].ForeColor = (Get-AppTheme).Color[$lines[$i].Kind] }
     }
+    $ui.Unverified = (-not $installed -or $lines[0].Kind -eq 'Warning' -or ($installed.VersionCode -eq 0 -and -not $installed.Absent))
     $ui.Install.Enabled = -not @($lines | Where-Object { $_.Kind -eq 'Danger' }).Count
 }
 
@@ -245,6 +250,7 @@ function New-ApkConfirmForm([string]$apk, $info, [string]$displayName, [int]$par
     $form.ActiveControl = $cancel
     $form.Tag = $ui
     Update-ApkVerdict $ui $null
+    $ui.Install.Enabled = $false
     $ui.Lines[1].Text = T 'ApkChecking'
     return $form
 }
@@ -254,15 +260,26 @@ function Confirm-ApkInstall([string]$apk, [string]$displayName, [int]$partCount 
     if (-not $info) { return (Confirm-SafeAction (T 'ConfirmInstall' @($displayName, "$($script:ActiveModel) [$($script:ActiveSerial)]")) (T 'ApkTitle')) }
     $form = New-ApkConfirmForm $apk $info $displayName $partCount
     $ui = $form.Tag
+    $serial = $script:ActiveSerial
+    $generation = $script:Generation
     $form.Add_Shown({
-        $cmd = "echo ABI=`$(getprop ro.product.cpu.abilist); dumpsys package $($info.Package) | grep -E 'versionCode=|versionName=' | head -n 2"
-        [void](Start-AdbAsync 'apk-check' "-s `"$($script:ActiveSerial)`" shell `"$cmd`"" 8000 {
+        $cmd = "echo ABI=`$(getprop ro.product.cpu.abilist); pm list packages --user 0 $($info.Package) && echo ===LISTED===; dumpsys package $($info.Package) | grep -E 'versionCode=|versionName=' | head -n 2"
+        if (-not (Start-AdbAsync 'apk-check' "-s `"$serial`" shell `"$cmd`"" 8000 {
             param($reply, $ctx)
             if ($ctx.Ui.Form.IsDisposed) { return }
-            Update-ApkVerdict $ctx.Ui $(if ($reply.Success) { ConvertFrom-InstalledApp $reply.Output } else { $null })
-        } @{ Ui = $ui })
+            $installed = $null
+            if ($reply.Success -and (Test-CallTarget $ctx) -and $reply.Output -match '(?m)^ABI=\S+') {
+                $installed = ConvertFrom-InstalledApp $reply.Output
+                $installed.Absent = ($reply.Output -match '===LISTED===' -and $reply.Output -notmatch ('(?m)^package:' + [regex]::Escape($ctx.Ui.Info.Package) + '\s*$') -and $reply.Output -notmatch 'Exception|Error')
+            }
+            Update-ApkVerdict $ctx.Ui $installed
+        } @{ Ui = $ui; Serial = $serial; Generation = $generation })) { Update-ApkVerdict $ui $null }
     })
-    try { return ((Show-AppDialog $form) -eq 'OK') }
+    try {
+        if ((Show-AppDialog $form) -ne 'OK' -or -not $ui.Install.Enabled) { return $false }
+        if ($ui.Unverified -and -not (Confirm-SafeAction (T 'ApkUnverified' @($displayName, $serial)) (T 'ApkTitle'))) { return $false }
+        return (Test-CallTarget @{ Serial = $serial; Generation = $generation })
+    }
     finally {
         Stop-AsyncCalls 'apk-check'
         if ($ui.Icon.Image) { $ui.Icon.Image.Dispose() }

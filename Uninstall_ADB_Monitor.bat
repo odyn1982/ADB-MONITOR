@@ -5,7 +5,7 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -Comm
 exit /b %errorlevel%
 ###PS_START###
 # ============================================================
-# ADB Monitor v3.0.0 - Uninstaller (PL / EN)
+# ADB Monitor v3.0.1 - Uninstaller (PL / EN)
 # ============================================================
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -93,7 +93,7 @@ function Remove-Shortcuts([string]$desktop, [string]$startup, [string]$programs)
 
 $T = if ($Lang -eq "PL") {
     @{
-        Title       = "Deinstalator ADB Monitor v3.0.0"
+        Title       = "Deinstalator ADB Monitor v3.0.1"
         Confirm     = "Czy na pewno chcesz odinstalować ADB Monitor z folderu:`r`n$InstallDir`r`n`r`nZostaną usunięte skróty (Menu Start, Pulpit, Autostart), pliki programu, oraz wpis w programach Windows. Narzędzia zewnętrzne pozostaną na dysku."
         KeepCfg     = "Czy usunąć także ustawienia programu (język, limit ładowania, ścieżki narzędzi)?`r`n`r`nTAK = usuń program i ustawienia`r`nNIE = zachowaj ustawienia na przyszłość"
         ConfirmCopy = "Usunąć tę kopię ADB Monitor?`r`n$InstallDir`r`n`r`nZainstalowany program, jego skróty i ustawienia zostaną bez zmian. Narzędzia zewnętrzne pozostaną na dysku."
@@ -104,7 +104,7 @@ $T = if ($Lang -eq "PL") {
     }
 } else {
     @{
-        Title       = "ADB Monitor v3.0.0 Uninstaller"
+        Title       = "ADB Monitor v3.0.1 Uninstaller"
         Confirm     = "Are you sure you want to uninstall ADB Monitor from:`r`n$InstallDir`r`n`r`nThis will remove Start Menu, Desktop, Startup shortcuts, the program files, and the Windows Apps entry. External tools will be preserved."
         KeepCfg     = "Do you also want to delete the settings (language, charge limit, tool paths)?`r`n`r`nYES = delete the program and its settings`r`nNO = keep the settings for later"
         ConfirmCopy = "Remove this copy of ADB Monitor?`r`n$InstallDir`r`n`r`nThe installed program, its shortcuts and its settings stay as they are. External tools will be preserved."

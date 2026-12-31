@@ -165,15 +165,33 @@ function Show-OpenWindow {
 }
 
 # --- Actions behind single menu entries ---
+function Test-PersistentSerial([string]$serial) {
+    return ($serial -cmatch '^[A-Za-z0-9_-]{1,128}$' -and $serial -notmatch '^(emulator-|unknown$|0+$)')
+}
+
+function Get-PersistentSelection {
+    $serial = $script:PreferredSerial
+    if (-not $script:RememberUsb -or -not (Test-PersistentSerial $serial)) { return '' }
+    if ($serial -ceq $script:SavedUsbSerial) { return $serial }
+    $usb = @($script:ConnectedDevices | Where-Object { $_.Type -eq 'USB' -and $_.Serial -ceq $serial })
+    if ($usb.Count -eq 1) { return $serial }
+    return ''
+}
+
 function Select-PhoneByUser([string]$serial, [string]$label) {
-    # Empty serial = choose automatically (USB before Wi-Fi).
+    if ($script:DialogDepth -or $script:UiBusy -or $script:SessionEnding) { return }
+    # Revoke the old target before any event can issue another phone command.
     $script:PreferredSerial = $serial
     $script:ReselectPhone = $true
-    $script:LastBatteryCheck = [DateTime]::MinValue
-    $script:LastState = "retry"
+    Set-ActiveDevice $null
+    $script:LastState = 'retry'
+    $pending = T 'VerifyTarget' @($(if ($serial) { "$label [$serial]" } else { T 'MenuDevicesAuto' }))
+    Set-TrayState 'waiting' $pending
+    if ($script:RememberUsb) {
+        $script:SavedUsbSerial = Get-PersistentSelection
+        Save-MonitorConfig
+    }
     Request-StatusRefresh $false
-    $body = if ($serial) { T "DeviceSwitchedBody" @($label) } else { T "DeviceAutoBody" }
-    Show-Balloon (T "DeviceSwitchedTitle") $body ([System.Windows.Forms.ToolTipIcon]::Info)
 }
 
 function Set-ChargeLimit([int]$value, [bool]$notifyUser = $true) {
@@ -218,9 +236,12 @@ function Show-BatteryNow {
     if (-not (Get-RequiredSerial (T "BatPrefix"))) { return }
     $script:ConnectNotice = $false
     Stop-AsyncCalls 'battery'
-    $reply = Invoke-NamedOperation (T 'WaitBattery') { Invoke-AdbUtf8 "-s `"$($script:ActiveSerial)`" shell `"$($script:BatteryShellCmd)`"" 8000 }
-    Complete-BatteryRead $reply @{ Serial = $script:ActiveSerial; Generation = $script:Generation }
-    Show-Balloon (T "BatPrefix") $script:BatteryDetailText ([System.Windows.Forms.ToolTipIcon]::Info)
+    $ctx = @{ Serial = $script:ActiveSerial; Generation = $script:Generation }
+    $reply = Invoke-NamedOperation (T 'WaitBattery') { Invoke-AdbUtf8 "-s `"$($ctx.Serial)`" shell `"$($script:BatteryShellCmd)`"" 8000 }
+    if (-not (Test-CallTarget $ctx)) { return }
+    Complete-BatteryRead $reply $ctx
+    $icon = if ($script:LastBatInfo) { 'Info' } else { 'Warning' }
+    Show-Balloon (T "BatPrefix") $script:BatteryDetailText $icon
 }
 
 function Set-CrashWatch([bool]$on) {
@@ -292,7 +313,8 @@ function Update-UiLanguage {
         if ($wasOpen) { Show-Panel }
     }
     Update-BridgeStatusText $script:LastBridgeStatus
-    if ($script:LastBatInfo) { Add-BatteryTexts $script:LastBatInfo $script:ActiveSerial } else { $script:BatteryDetailText = T 'BatNoData' }
+    if ($script:LastBatInfo) { Add-BatteryTexts $script:LastBatInfo $script:ActiveSerial }
+    Set-BatteryDisplay $script:LastBatInfo
     if ($script:LastState -eq 'device') { Show-DeviceStatusText }
     elseif ($script:AdbProblem) { Set-TrayState 'problem' (T @{ missing = 'AdbMissingShort'; hung = 'AdbHungTray'; gave_up = 'AdbGaveUpShort' }[$script:AdbProblem]) }
     else { $view = Get-StateView $script:LastState $null; Set-TrayState $view.Icon $view.Text }

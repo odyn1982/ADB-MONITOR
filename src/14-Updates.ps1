@@ -187,12 +187,34 @@ function Expand-UpdatePackage([string]$package, [string]$dir) {
     return $stage
 }
 
+function Get-UpdateHashes([string]$stagedScript) {
+    $dir = Split-Path -Parent $stagedScript
+    $hashes = @{ 'adb_monitor.ps1' = (Get-FileHash -LiteralPath $stagedScript -Algorithm SHA256).Hash }
+    $manifest = @{}
+    foreach ($line in [IO.File]::ReadLines($stagedScript)) {
+        if ($line -match '^# ADB-Payload ([A-Fa-f0-9]{64}) (.+)$') {
+            if ($manifest.ContainsKey($matches[2])) { throw (T 'UpdInvalidFile') }
+            $manifest[$matches[2]] = $matches[1]
+        }
+    }
+    foreach ($name in 'INSTRUKCJA.txt','README_EN.txt','CHANGELOG.md','Uninstall_ADB_Monitor.bat','ADB_Monitor.exe',
+    'tools\README_TOOLS.txt','icons\connected-error.ico','icons\usb-connected-256.ico',
+    'icons\usb-disconnected-256.ico','icons\usb-disconnected-256_2.ico') {
+        $path = Join-Path $dir $name
+        if (-not [IO.File]::Exists($path)) { throw (T 'UpdInvalidFile') }
+        $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        if ($digest -ne $manifest[$name]) { throw (T 'UpdHashMismatch') }
+        $hashes[$name] = $digest
+    }
+    return $hashes
+}
+
 function Test-UpdateSignature([string]$stagedScript) {
-    # A signed installation only accepts an update signed by the same certificate
-    $current = Get-AuthenticodeSignature -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue
-    if (-not $current -or $current.Status -ne 'Valid' -or -not $current.SignerCertificate) { return $true }
-    $new = Get-AuthenticodeSignature -LiteralPath $stagedScript -ErrorAction SilentlyContinue
-    return ($new -and $new.Status -eq 'Valid' -and $new.SignerCertificate -and $new.SignerCertificate.Thumbprint -eq $current.SignerCertificate.Thumbprint)
+    $current = Get-AuthenticodeSignature -LiteralPath $PSCommandPath -ErrorAction Stop
+    $new = Get-AuthenticodeSignature -LiteralPath $stagedScript -ErrorAction Stop
+    if ($current.Status -eq 'NotSigned') { return ($new.Status -in 'Valid','NotSigned') }
+    if ($current.Status -ne 'Valid' -or -not $current.SignerCertificate) { return $false }
+    return ($new.Status -eq 'Valid' -and $new.SignerCertificate -and $new.SignerCertificate.Thumbprint -eq $current.SignerCertificate.Thumbprint)
 }
 
 # Runs after this program has closed. Only a new copy that signals readiness commits the replaced files.
@@ -213,15 +235,23 @@ try {
     # Nothing is replaced while the previous copy still runs.
     $parent = Get-Process -Id $plan.ParentPid -ErrorAction SilentlyContinue
     if ($parent -and -not $parent.WaitForExit($plan.WaitMs)) { $oldRunning = $true; throw $plan.StillRunning }
+    if ($plan.Marker) {
+        if ([IO.File]::Exists($plan.Marker)) { throw 'Unfinished update' }
+        [IO.File]::WriteAllText($plan.Marker, $backup)
+        $ownsMarker = $true
+    }
     foreach ($name in 'INSTRUKCJA.txt','README_EN.txt','CHANGELOG.md','Uninstall_ADB_Monitor.bat','ADB_Monitor.exe',
         'tools\README_TOOLS.txt','icons\connected-error.ico','icons\usb-connected-256.ico',
         'icons\usb-disconnected-256.ico','icons\usb-disconnected-256_2.ico','adb_monitor.ps1') {
         $src = Join-Path $plan.StageDir $name
-        if (-not [IO.File]::Exists($src)) { continue }
+        if (-not [IO.File]::Exists($src)) {
+            if ($plan.Hashes) { throw "Missing payload: $name" }
+            continue
+        }
         $dest = Join-Path $plan.TargetDir $name
         if ($name -eq 'adb_monitor.ps1') { $dest = $plan.TargetScript }
         $folder = [IO.Path]::GetDirectoryName($dest)
-        if (-not [IO.Directory]::Exists($folder)) { continue }
+        if (-not [IO.Directory]::Exists($folder)) { [void][IO.Directory]::CreateDirectory($folder) }
         if ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected target link' }
         $saved = Join-Path $backup ([IO.Path]::GetFileName($name))
         $exists = [IO.File]::Exists($dest)
@@ -229,6 +259,7 @@ try {
         $tmp = "$dest.$([guid]::NewGuid().ToString('N')).tmp"
         try {
             [IO.File]::Copy($src,$tmp)
+            if ($plan.Hashes -and (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $plan.Hashes.$name) { throw "Changed payload: $name" }
             if ($exists) { [IO.File]::Replace($tmp,$dest,"$tmp.old") }
             else { [IO.File]::Move($tmp,$dest) }
             $changed.Push(@{Dest=$dest; Backup=$saved; Existed=$exists})
@@ -241,6 +272,7 @@ try {
     while (-not $ready.WaitOne(250)) {
         if ($child.HasExited -or ((Get-Date)-$child.StartTime).TotalSeconds -gt 60) { throw 'No startup confirmation' }
     }
+    if ($ownsMarker) { [IO.File]::Delete($plan.Marker) }
 } catch {
     $why = $_.Exception.Message
     if ($child -and -not $child.HasExited) { $child.Kill(); [void]$child.WaitForExit(5000) }
@@ -251,6 +283,7 @@ try {
             else { [IO.File]::Delete($entry.Dest) }
         } catch { $restored = $false; $why += " " + $_.Exception.Message }
     }
+    if ($restored -and $ownsMarker) { [IO.File]::Delete($plan.Marker) }
     if ($plan.LogFile) { try { [IO.File]::AppendAllText($plan.LogFile, "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') Update $($plan.NewVer) not applied: $why`r`n") } catch { $why += ' (log)' } }
     if ($restored -and -not $oldRunning) { Start-Process -FilePath $psExe -ArgumentList $launch -WindowStyle Hidden }
     Add-Type -AssemblyName System.Windows.Forms
@@ -267,11 +300,12 @@ if ((Get-ItemProperty $regPath -ErrorAction SilentlyContinue).InstallLocation -e
 Remove-Item -LiteralPath $plan.CleanupDir -Recurse -Force -ErrorAction SilentlyContinue
 '@
 
-function Start-UpdateHelper([string]$stage, [string]$root, [string]$version) {
+function Start-UpdateHelper([string]$stage, [string]$root, [string]$version, [hashtable]$hashes) {
     # The plan is JSON: immune to drive-root trailing backslashes like E:\ and spaces
     $plan = Join-Path $root "update_plan.json"
     @{
         ParentPid = $PID; WaitMs = 30000; StageDir = $stage; TargetDir = $PSScriptRoot; TargetScript = $PSCommandPath
+        Hashes = $hashes; Marker = (Join-Path $PSScriptRoot '.adb-monitor-update')
         NewVer = $version; CleanupDir = $root; LogFile = (Get-AppLogPath)
         FailTitle = (T "UpdTitle"); FailBody = (T "UpdCopyFailed"); StillRunning = (T 'UpdStillRunning')
     } | ConvertTo-Json -Depth 2 | Set-Content -LiteralPath $plan -Force -Encoding UTF8
@@ -291,10 +325,11 @@ function Invoke-SelfUpdate([string]$downloadUrl, [string]$assetName, [string]$ne
         $package = Save-UpdatePackage $downloadUrl $assetName $expectedSha256 $root
         $stage = Expand-UpdatePackage $package $root
         $staged = Join-Path $stage "adb_monitor.ps1"
+        $hashes = Get-UpdateHashes $staged
         if (-not (Test-UpdateSignature $staged)) { throw (T "UpdSignatureMismatch") }
         if (-not (Test-UpdateScript $staged $newVersion)) { throw (T 'UpdInvalidFile') }
         if (Test-UpdateBusy) { throw (Get-BusyText) }
-        Start-UpdateHelper $stage $root $newVersion
+        Start-UpdateHelper $stage $root $newVersion $hashes
         Show-Balloon (T "UpdApplyingTitle" @($newVersion)) (T "UpdApplyingBody" @($newVersion)) ([System.Windows.Forms.ToolTipIcon]::Info)
         Close-AppCleanly
     } catch {

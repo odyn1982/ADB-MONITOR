@@ -1,5 +1,5 @@
 ﻿====================================================================
-  ADB MONITOR 3.0.0 - USER MANUAL (EN)
+  ADB MONITOR 3.0.1 - USER MANUAL (EN)
 ====================================================================
 
 1. WHAT IT IS
@@ -17,6 +17,8 @@ administrator rights. The interface is available in English and Polish.
 --------------------------------------------------------------------
   1. Extract the WHOLE ZIP file and run Install_ADB_Monitor.bat.
      The installer downloads adb.exe from Google if the computer has none.
+   Setup checks the SHA-256 digest of Platform Tools 37.0.4 for Windows.
+   You can also select a working adb.exe without downloading the package.
   2. On the phone, turn on "USB debugging":
      Settings -> About phone -> tap "Build number" 7 times, then
      Settings -> Developer options -> USB debugging.
@@ -87,8 +89,15 @@ Wi-Fi
   * "Connect over Wi-Fi…" looks for phones in the network. A phone on the cable
     moves to Wi-Fi with one button. With Android 11+ you can pair without a
     cable, with the code from Developer options.
-  * When you finish, choose "Disconnect Wi-Fi connections". The program also
-    switches the phone back to USB, so port 5555 does not stay open.
+* Use port 5555 on trusted networks only. Choose "Disconnect Wi-Fi
+  connections" when finished. The app attempts to restore USB on the phone
+  where it enabled the port. If this cannot be confirmed, connect that
+  phone by cable and check the debugging settings. Android 11+ pairing
+  with a code works independently.
+
+Device selection
+* Settings can remember a manually selected USB phone by its serial number.
+  This is off by default. Automatic selection clears the saved number.
 
 Installing apps
   * Supported files: APK, split APK sets, APKS, XAPK, APKM (with OBB data) and
@@ -167,6 +176,17 @@ Settings    %LOCALAPPDATA%\ADB Monitor
 Results     Desktop: screenshots and recordings, ADB_Logs, ADB_APK
             (you can change the folder in Settings)
 
+If the chosen folder is offline, reconnect it or change it in Settings.
+The application will not silently redirect output to the Desktop.
+Transfers to a phone use temporary files. After interruption, check Download
+for remaining .adb-monitor-*.part files. Existing folders are never merged.
+
+Setup and the updater check the release files. In an unsigned build,
+checksums detect changes but cannot establish publisher identity.
+After interrupted setup, preserve the backups and rollback.txt. If two
+charging-recovery.json files disagree about a phone, keep both and check
+the power supply before retrying.
+
 Portable copy: tick the portable copy in the installer and choose a folder, for
 example on a USB stick. The program, its settings and tools then stay in one
 folder, without shortcuts or entries in Windows. Start it with
@@ -174,7 +194,7 @@ Start_ADB_Monitor.bat.
 
 Update: Settings -> Updates -> "Check now", or run the installer of the new
 version. The downloaded file is verified with its SHA-256 checksum. Settings are
-kept. The first start of 3.0.0 copies settings of version 2.x to the new folder.
+kept. The first start of 3.x copies settings of version 2.x to the new folder.
 
 Removal: Windows Settings -> Apps -> ADB Monitor. The uninstaller asks whether
 to delete the settings. It never deletes screenshots, recordings, logs or APK

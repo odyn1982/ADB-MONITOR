@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# ADB Monitor v3.0.0 (PL / EN) - Full Edition
+# ADB Monitor v3.0.1 (PL / EN) - Full Edition
 # ============================================================
 # adb_monitor.ps1 is merged from the src\ folder by build\Merge-Source.ps1.
 # Change the files in src\, not the merged script.

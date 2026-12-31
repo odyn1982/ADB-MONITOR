@@ -31,12 +31,13 @@ function Start-AdbAsync([string]$key, [string]$arguments, [int]$timeoutMs, [scri
     return $true
 }
 
-function Start-ScriptAsync([string]$key, [string]$script, [int]$timeoutMs, [scriptblock]$onDone, [hashtable]$ctx = @{}) {
+function Start-ScriptAsync([string]$key, [string]$script, [int]$timeoutMs, [scriptblock]$onDone, [hashtable]$ctx = @{}, $arguments = $null) {
     # For slow Windows queries (WMI): the text runs in its own runspace and cannot see this program's variables.
     if ($script:ExitRequested -or (Test-AsyncPending $key)) { return $false }
     $call = @{ Key = $key; Kind = 'ps'; Clock = [Diagnostics.Stopwatch]::StartNew(); TimeoutMs = $timeoutMs; OnDone = $onDone; Ctx = $ctx }
     try {
         $call.Shell = [PowerShell]::Create().AddScript($script)
+        if ($null -ne $arguments) { [void]$call.Shell.AddArgument($arguments) }
         $call.Handle = $call.Shell.BeginInvoke()
     } catch {
         Write-AppLog "Background query $key" $_
@@ -62,6 +63,7 @@ function Receive-AsyncCall($call) {
             if ($call.Handle.IsCompleted) {
                 $r = New-AdbReply $true '' ''
                 $r.Items = @($call.Shell.EndInvoke($call.Handle))
+                if ($call.Shell.HadErrors) { return (New-AdbReply $false '' (T 'NotVerified')) }
                 return $r
             }
             if ($elapsed -ge $call.TimeoutMs) { return (New-AdbReply $false '' (T 'HttpTimeout') $true) }
@@ -93,12 +95,22 @@ function Close-AsyncCall($call) {
     if ($call.Cancel) { $call.Cancel.Dispose(); $call.Cancel = $null }
     if ($call.Shell) {
         # BeginStop, not Stop: a hung query must not block the window thread.
-        if ($call.Handle -and $call.Handle.IsCompleted) { $call.Shell.Dispose() } else { [void]$call.Shell.BeginStop($null, $null) }
+        if (-not $call.Handle -or $call.Handle.IsCompleted) { $call.Shell.Dispose() }
+        else {
+            # Poll the stop handle without blocking WinForms. Keep one owner until Dispose.
+            $stop = $call.Shell.BeginStop($null, $null)
+            $script:StoppingShells.Add(@{ Shell = $call.Shell; Stop = $stop })
+        }
         $call.Shell = $null
     }
 }
 
 function Invoke-AsyncPump {
+    foreach ($pending in $script:StoppingShells.ToArray()) {
+        if (-not $pending.Stop.IsCompleted) { continue }
+        try { $pending.Shell.EndStop($pending.Stop) } catch { Write-AppLog 'Stop worker' $_ }
+        finally { $pending.Shell.Dispose(); [void]$script:StoppingShells.Remove($pending) }
+    }
     foreach ($call in $script:AsyncCalls.ToArray()) {
         if (-not $script:AsyncCalls.Contains($call)) { continue }
         $reply = $null
@@ -109,7 +121,7 @@ function Invoke-AsyncPump {
         if ($reply.TimedOut -and $call.Kind -eq 'adb') { $script:LastAdbTimeout = Get-Date }
         try { & $call.OnDone $reply $call.Ctx } catch { Write-AppLog "Result of $($call.Key)" $_ }
     }
-    if ($script:AsyncCalls.Count -eq 0 -and $script:AsyncTimer) { $script:AsyncTimer.Stop() }
+    if (-not $script:StoppingShells.Count -and $script:AsyncCalls.Count -eq 0 -and $script:AsyncTimer) { $script:AsyncTimer.Stop() }
 }
 
 function Stop-AsyncCalls([string]$keyPattern = '*', [string]$kind = '') {
@@ -125,12 +137,23 @@ function Stop-AsyncCalls([string]$keyPattern = '*', [string]$kind = '') {
 function Stop-AdbReads {
     # Before a restart of ADB or after sleep. An interrupted cut-off has no result: it must be tried again.
     if (Test-AsyncPending 'charge') { $script:ChargeLimitNotified = $false }
+    $interrupted = @($script:AsyncCalls | Where-Object { $_.Kind -eq 'adb' -and $_.Ctx.Ui -and $_.Key -in 'pair','pair-connect','mdns','mdns-connect','apk-check' })
     Stop-AsyncCalls '*' 'adb'
+    Stop-AsyncCalls 'apps-parse'
+    $script:CapsSerial = ''
+    $script:BridgeRetry = $null
+    $failure = New-AdbReply $false '' (T 'ReadInterrupted') $false $true
+    if ($script:ReadingApps) { Complete-AppList $failure $script:ReadingApps }
+    foreach ($call in $interrupted) {
+        if (-not $call.Ctx.Ui.Form.IsDisposed) {
+            try { & $call.OnDone $failure $call.Ctx } catch { Write-AppLog 'Interrupted read' $_ }
+        }
+    }
 }
 
 function Test-CallTarget($ctx) {
     # A result that belongs to a phone which is no longer the active one is dropped.
-    return ($ctx.Serial -and $ctx.Serial -ceq $script:ActiveSerial -and $ctx.Generation -eq $script:Generation)
+    return (-not $script:SessionEnding -and -not $script:ExitRequested -and $ctx.Serial -and $ctx.Serial -ceq $script:ActiveSerial -and $ctx.Generation -eq $script:Generation)
 }
 
 # --- HTTP ---

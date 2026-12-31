@@ -128,16 +128,32 @@ function Push-FilesToPhone([string[]]$preselected = @()) {
     if ($serial -cne $script:ActiveSerial) { Show-Balloon (T "PushTitle") (T "PhoneChanged") ([System.Windows.Forms.ToolTipIcon]::Warning); return }
     $argList = @()
     $leafs = @()
+    $parts = @()
+    $directories = @()
     foreach ($f in $files) {
         $name = Split-Path ($f.TrimEnd('\')) -Leaf
         $leaf = $name
         # Two files with the same name from different folders: the second one gets a number.
         for ($n = 2; $leafs -contains $leaf; $n++) { $leaf = "$([IO.Path]::GetFileNameWithoutExtension($name)) ($n)$([IO.Path]::GetExtension($name))" }
         $leafs += $leaf
-        $argList += "-s `"$serial`" push `"$($f.TrimEnd('\'))`" `"/sdcard/Download/$leaf`""
+        # Never push into a user's existing path. Publish only after a successful transfer.
+        $part = '/sdcard/Download/.adb-monitor-' + [guid]::NewGuid().ToString('N') + '.part'
+        $parts += $part
+        $isDir = [IO.Directory]::Exists($f)
+        $directories += $isDir
+        $target = "/sdcard/Download/" + $leaf.Replace("'", "'\''")
+        $argList += "-s `"$serial`" push `"$($f.TrimEnd('\'))`" `"$part`""
+        if ($isDir) {
+            # Never merge a directory with an existing tree. Preserve incomplete folders.
+            $check = "[ -d '$part' ] && [ ! -e '$target' ]"
+        } else {
+            $bytes = [IO.FileInfo]::new($f).Length
+            $check = "[ -f '$part' ] && [ `$(stat -c %s '$part') = $bytes ] && [ ! -d '$target' ]"
+        }
+        $argList += "-s `"$serial`" shell `"$check && mv -f '$part' '$target' && echo ADB_MONITOR_PUBLISHED`""
     }
     try {
-        Start-AdbChain "push" $argList @{ Serial = $serial; Leafs = $leafs; Sources = $files } | Out-Null
+        Start-AdbChain "push" $argList @{ Serial = $serial; Leafs = $leafs; Sources = $files; Parts = $parts; Directories = $directories } '' $true | Out-Null
         Show-Balloon (T "PushTitle") (T "PushSending" @($files.Count)) ([System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
         Write-AppLog 'Copy to phone' $_
@@ -148,10 +164,11 @@ function Push-FilesToPhone([string[]]$preselected = @()) {
 # --- Screen recording made by the phone itself (up to 3 minutes, no extra tools) ---
 function Toggle-ScreenRecord {
     if ($script:ScreenRecProcess) { Stop-ScreenRecord $false; return }
+    if (Test-AsyncPending 'rec:*') { Show-BusyMessage; return }
     $serial = Get-RequiredSerial (T "RecTitle")
     if (-not $serial) { return }
     try {
-        $stamp  = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss")
+        $stamp = (Get-Date).ToString("yyyy-MM-dd_HH-mm-ss") + '_' + [guid]::NewGuid().ToString('N')
         $remote = "/sdcard/Download/_adb_rec_${stamp}.mp4"
         $local  = Join-Path (Get-ResultsDirectory) "ScreenRecord_$(Get-SafeFileName $script:ActiveModel)_${stamp}.mp4"
         $p = Start-Process -FilePath $script:AdbPath -ArgumentList "-s `"$serial`" shell screenrecord --time-limit 180 `"$remote`"" -WindowStyle Hidden -PassThru
@@ -173,7 +190,8 @@ function Get-RecordingToStop {
     $ctx = @{
         Proc = $script:ScreenRecProcess; Serial = $script:ScreenRecSerial
         Remote = $script:ScreenRecRemotePath; Local = $script:ScreenRecLocalPath
-        Command = "-s `"$($script:ScreenRecSerial)`" shell `"" + 'pkill -2 screenrecord 2>/dev/null || kill -2 $(pidof screenrecord 2>/dev/null) 2>/dev/null' + '"'
+        # Only signal a recorder whose command line contains our unique output token.
+        Command = "-s `"$($script:ScreenRecSerial)`" shell `"" + ('for p in $(pidof screenrecord); do grep -Fq ''{0}'' /proc/$p/cmdline && kill -2 $p && exit 0; done; exit 1' -f $script:ScreenRecRemotePath) + '"'
     }
     $script:ScreenRecProcess    = $null
     $script:ScreenRecRemotePath = $null
@@ -186,7 +204,7 @@ function Close-ScreenRecord {
     # When the program closes: copying could take minutes, so the recording stays on the phone.
     if (-not $script:ScreenRecProcess) { return }
     $ctx = Get-RecordingToStop
-    [void](Invoke-AdbUtf8 $ctx.Command 3000)
+    if (-not $ctx.Proc.HasExited) { [void](Invoke-AdbUtf8 $ctx.Command 3000) }
     Stop-ToolProcess $ctx.Proc
     Write-AppLog "Recording kept on phone: $($ctx.Remote)"
 }
@@ -196,10 +214,31 @@ function Stop-ScreenRecord([bool]$autoStopped = $false) {
     $ctx = Get-RecordingToStop
     if (-not $autoStopped) { Show-Balloon (T "RecTitle") (T "RecStopping") ([System.Windows.Forms.ToolTipIcon]::Info) }
     $key = "rec:$($ctx.Remote)"
+    if ($autoStopped -or ($ctx.Proc -and $ctx.Proc.HasExited)) {
+        Start-DelayedCall "${key}:pull" 250 { param($reply, $ctx) Start-RecordingPull $ctx } $ctx
+        return
+    }
     if (-not (Start-AdbAsync $key $ctx.Command 4000 {
         param($reply, $ctx)
-        Start-DelayedCall "rec:$($ctx.Remote):pull" 1500 { param($reply, $ctx) Start-RecordingPull $ctx } $ctx
-    } $ctx)) { Start-RecordingPull $ctx }
+        $ctx.Deadline = (Get-Date).AddSeconds(6)
+        Wait-RecordingExit $ctx
+    } $ctx)) { Wait-RecordingExit $ctx }
+}
+
+function Wait-RecordingExit($ctx) {
+    if ($ctx.Proc.HasExited) { Start-RecordingPull $ctx; return }
+    if ($ctx.Deadline -and (Get-Date) -lt $ctx.Deadline) {
+        Start-DelayedCall "rec:$($ctx.Remote):wait" 300 { param($reply, $ctx) Wait-RecordingExit $ctx } $ctx
+        return
+    }
+    # Keep the original process under observation if Android refused the signal.
+    if (-not $script:ScreenRecProcess) {
+        $script:ScreenRecProcess = $ctx.Proc
+        $script:ScreenRecRemotePath = $ctx.Remote
+        $script:ScreenRecLocalPath = $ctx.Local
+        $script:ScreenRecSerial = $ctx.Serial
+    } else { $ctx.Proc.Dispose() }
+    Complete-Job (T 'RecErrTitle') (T 'RecPullKept' @((T 'NotVerified'), $ctx.Remote)) 'warn' '' $ctx.Serial
 }
 
 function Start-RecordingPull($ctx) {
