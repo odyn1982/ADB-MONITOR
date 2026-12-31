@@ -55,6 +55,17 @@ Poniższy rejestr przypisuje zmiany do wszystkich 32 pozycji. Rozróżnienie mi�
 
 ## Weryfikacja
 
+**Wynik dla kodu wydania** · [commit ac3cb6c](https://github.com/odyn1982/ADB-MONITOR/commit/ac3cb6c34b1d77cd576d5711dce7b1f131611fae) · [wszystkie cztery zadania CI zakończone powodzeniem](https://github.com/odyn1982/ADB-MONITOR/actions/runs/52962770047).
+
+| Próba na Windows | Wynik |
+|---|---|
+| [Pester](https://github.com/odyn1982/ADB-MONITOR/actions/runs/52962770047/job/163979432234) | 261 zaliczonych, 0 błędów, 0 pominiętych. Czas całego zestawu 25,9 s. |
+| [Analiza i synchronizacja](https://github.com/odyn1982/ADB-MONITOR/actions/runs/52962770047/job/163979432232) | 37 części źródeł i zasoby BAT zgodne. PSScriptAnalyzer sprawdził 25 plików bez komunikatów. |
+| [Windows PL](https://github.com/odyn1982/ADB-MONITOR/actions/runs/52962770047/job/163979432200) | EXE 3.0.1.0, 23 okna w 52 s. Instalacja, uruchomienie, aktualizacja, zachowanie ustawień i odinstalowanie zaliczone. |
+| [Windows EN](https://github.com/odyn1982/ADB-MONITOR/actions/runs/52962770047/job/163979431779) | EXE 3.0.1.0, 23 okna w 51 s. Sprawdzono także cele trzech skrótów i zachowanie decyzji o usunięciu skrótu z pulpitu. |
+
+W tym przebiegu próba 100 zmian urządzenia zajęła 307 ms, próba parsera 143 ms, anulowanie zadania 88 ms. Test filtrowania 500 aplikacji przeszedł z limitem 100 ms. Podane czasy dotyczą przypadków testowych w CI i obejmują narzut Pester.
+
 Windows PowerShell 5.1 w trybie STA, Pester 5.7.1 i PSScriptAnalyzer 1.24.0. Do testów urządzeń użyto danych syntetycznych i programu zastępującego ADB. Polecenia odtwarzające testy z katalogu repozytorium po załadowaniu tych wersji modułów są poniżej.
 
 ```powershell
@@ -64,8 +75,8 @@ Invoke-Pester -Path .\tests -Output Detailed
 ```
 
 - Wszystkie 11 prób przeniesionych z audytu przeszło, w tym dziewięć regresji i dwie kontrole.
-- Lokalna kompilacja w oddzielnym katalogu utworzyła EXE o wersji pliku 3.0.1.0. Kontrola po rozpakowaniu do katalogu ze spacją i znakami diakrytycznymi za pierwszym razem zwróciła błąd. Powtórzenie na tym samym pliku dało kod 0. Kontrola skryptu i dziesięciu plików pomocniczych przeszła. Zarówno instalator, jak i aktualizator odrzuciły zmodyfikowaną kopię instrukcji.
-- W jednym z przebiegów lokalnych trzy próby z procesami przekroczyły limity czasu. W osobnej próbie zatrzymania zadania dodano synchronizację z jego rzeczywistym startem. Wyniki końcowe dla wydawanego kodu znajdują się w [CI](https://github.com/odyn1982/ADB-MONITOR/actions/workflows/ci.yml) i w [przebiegu wydania](https://github.com/odyn1982/ADB-MONITOR/actions/workflows/release.yml).
+- Lokalna kompilacja w oddzielnym katalogu utworzyła EXE o wersji pliku 3.0.1.0. Kontrola po rozpakowaniu do katalogu ze spacją i znakami diakrytycznymi za pierwszym razem zwróciła błąd. Powtórzenie na tym samym pliku i nowy build po ostatnich zmianach dały kod 0. Kontrola skryptu i dziesięciu plików pomocniczych przeszła. Zarówno instalator, jak i aktualizator odrzuciły zmodyfikowaną kopię instrukcji.
+- W jednym z przebiegów lokalnych trzy próby z procesami przekroczyły limity czasu. W osobnej próbie zatrzymania zadania dodano synchronizację z jego rzeczywistym startem. Przy powtórzeniu lokalnym test parsera przekroczył budżet czasu. Próby te zaliczono na maszynie CI bez zmiany limitów produkcyjnych. Wyniki końcowe dla wydawanego kodu znajdują się w [CI](https://github.com/odyn1982/ADB-MONITOR/actions/workflows/ci.yml) i w [przebiegu wydania](https://github.com/odyn1982/ADB-MONITOR/actions/workflows/release.yml).
 - Testy instalacji zmieniają profil Windows. Są ograniczone do tymczasowych maszyn GitHub Actions. Macierz PL/EN sprawdza m.in. okna programu, przerwanie i ponowienie odczytu aplikacji, start po instalacji, ponowną instalację i odinstalowanie.
 
 ## Granice weryfikacji i odzyskiwanie
